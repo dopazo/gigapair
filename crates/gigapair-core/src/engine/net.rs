@@ -4,7 +4,9 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iroh::endpoint::{Connection, PathEvent, RecvStream, SendStream, presets};
+use iroh::endpoint::{
+    Connection, PathEvent, QuicTransportConfig, RecvStream, SendStream, VarInt, presets,
+};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr};
 use n0_future::StreamExt;
 
@@ -74,6 +76,22 @@ pub(super) async fn bind_endpoint(
     Ok(endpoint)
 }
 
+/// Per-stream flow-control window. A single QUIC stream can have at most one
+/// window of data in flight per round trip, so throughput is capped at
+/// `window / RTT`. The library default (1.25 MiB, tuned for 100 Mbit/s at
+/// 100 ms) limits a 40 ms path to about 30 MB/s; 64 MiB allows more than
+/// 1 GB/s at that latency. Memory is only used while data is actually in
+/// flight.
+const STREAM_WINDOW: u32 = 64 * 1024 * 1024;
+
+fn transport_config() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
+        .receive_window(VarInt::from_u32(4 * STREAM_WINDOW))
+        .send_window(2 * u64::from(STREAM_WINDOW))
+        .build()
+}
+
 async fn bind_on(
     config: &Config,
     key: SecretKey,
@@ -113,6 +131,7 @@ async fn bind_on(
         }
     };
     builder
+        .transport_config(transport_config())
         .secret_key(key)
         .alpns(vec![ALPN.to_vec()])
         .bind()
