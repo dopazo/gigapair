@@ -272,6 +272,9 @@ pub enum HashError {
     Cancelled,
 }
 
+/// Blocks the reader thread may hold ahead of the hasher while hashing a file.
+const READ_AHEAD_BLOCKS: usize = 3;
+
 /// Hash of one block.
 pub fn hash_block(data: &[u8]) -> [u8; HASH_LEN] {
     let mut h = blake3::Hasher::new();
@@ -303,29 +306,54 @@ pub fn hash_file(
     } else {
         0
     });
-    let mut buf = vec![0u8; BLOCK_SIZE as usize];
     let mut total = 0u64;
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(HashError::Cancelled);
+    // A reader thread stays a few blocks ahead of the hashing, so disk reads
+    // and BLAKE3 overlap instead of taking turns. The bounded channel caps
+    // memory at a handful of blocks; dropping the receiver stops the reader.
+    let (tx, rx) = std::sync::mpsc::sync_channel::<io::Result<Vec<u8>>>(READ_AHEAD_BLOCKS);
+    let outcome: Result<(), HashError> = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let mut buf = vec![0u8; BLOCK_SIZE as usize];
+                match read_full(&mut file, &mut buf) {
+                    Ok(0) => return,
+                    Ok(n) => {
+                        buf.truncate(n);
+                        let last = n < BLOCK_SIZE as usize;
+                        if tx.send(Ok(buf)).is_err() || last {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                }
+            }
+        });
+        for item in rx {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(HashError::Cancelled);
+            }
+            let chunk = item.map_err(io_err)?;
+            root.update_rayon(&chunk);
+            if with_blocks {
+                blocks.extend_from_slice(&hash_block(&chunk));
+            }
+            total += chunk.len() as u64;
+            if total > expected_size {
+                return Err(HashError::Changed(path.to_path_buf()));
+            }
+            progress(total);
         }
-        let n = read_full(&mut file, &mut buf).map_err(io_err)?;
-        if n == 0 {
-            break;
-        }
-        let chunk = &buf[..n];
-        root.update_rayon(chunk);
-        if with_blocks {
-            blocks.extend_from_slice(&hash_block(chunk));
-        }
-        total += n as u64;
-        if total > expected_size {
-            return Err(HashError::Changed(path.to_path_buf()));
-        }
-        progress(total);
-        if n < buf.len() {
-            break;
-        }
+        Ok(())
+    });
+    outcome?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(HashError::Cancelled);
     }
     if total != expected_size {
         return Err(HashError::Changed(path.to_path_buf()));
@@ -439,6 +467,32 @@ mod tests {
             &h.blocks[HASH_LEN..],
             &hash_block(&data[BLOCK_SIZE as usize..])
         );
+    }
+
+    #[test]
+    fn exact_block_multiples_and_many_blocks_hash_correctly() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        for blocks in [1u64, 2, 7] {
+            let f = dir.path().join(format!("f{blocks}"));
+            let data: Vec<u8> = (0..blocks * BLOCK_SIZE).map(|i| (i % 253) as u8).collect();
+            std::fs::write(&f, &data).unwrap();
+            let h = hash_file(&f, data.len() as u64, true, &cancel, |_| {}).unwrap();
+            assert_eq!(h.root, blake3::hash(&data));
+            assert_eq!(h.blocks.len(), blocks as usize * HASH_LEN);
+        }
+    }
+
+    #[test]
+    fn cancel_stops_hashing() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("f");
+        std::fs::write(&f, vec![7u8; 3 * BLOCK_SIZE as usize]).unwrap();
+        let cancel = AtomicBool::new(true);
+        assert!(matches!(
+            hash_file(&f, 3 * BLOCK_SIZE, true, &cancel, |_| {}),
+            Err(HashError::Cancelled)
+        ));
     }
 
     #[test]
