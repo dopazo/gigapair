@@ -2505,6 +2505,7 @@ dependencies = [
  "keyring",
  "libc",
  "n0-future",
+ "noq-proto",
  "rand 0.10.3",
  "reqwest",
  "rusqlite",

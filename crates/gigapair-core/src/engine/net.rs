@@ -5,13 +5,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::{
-    Connection, PathEvent, QuicTransportConfig, RecvStream, SendStream, VarInt, presets,
+    Connection, ControllerFactory, PathEvent, QuicTransportConfig, RecvStream, SendStream, VarInt,
+    presets,
 };
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr};
 use n0_future::StreamExt;
 
 use super::{EngineError, EngineResult, Inner, NetworkMode, pair, recv, send};
-use crate::config::Config;
+use crate::config::{Config, Congestion};
 use crate::types::{ConnInfo, ConnKind};
 use crate::wire::{
     ALPN, ErrorCode, MAX_MESSAGE, MAX_STRANGER_MESSAGE, PROTOCOL_VERSION, PeerRequest,
@@ -84,11 +85,18 @@ pub(super) async fn bind_endpoint(
 /// flight.
 const STREAM_WINDOW: u32 = 64 * 1024 * 1024;
 
-fn transport_config() -> QuicTransportConfig {
+fn transport_config(congestion: Congestion) -> QuicTransportConfig {
+    // The congestion controller only paces what this side sends, so each
+    // device's setting governs its own uploads.
+    let controller: Arc<dyn ControllerFactory + Send + Sync> = match congestion {
+        Congestion::Cubic => Arc::new(noq_proto::congestion::CubicConfig::default()),
+        Congestion::Bbr => Arc::new(noq_proto::congestion::Bbr3Config::default()),
+    };
     QuicTransportConfig::builder()
         .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
         .receive_window(VarInt::from_u32(4 * STREAM_WINDOW))
         .send_window(2 * u64::from(STREAM_WINDOW))
+        .congestion_controller_factory(controller)
         .build()
 }
 
@@ -131,7 +139,7 @@ async fn bind_on(
         }
     };
     builder
-        .transport_config(transport_config())
+        .transport_config(transport_config(config.congestion))
         .secret_key(key)
         .alpns(vec![ALPN.to_vec()])
         .bind()
