@@ -13,7 +13,7 @@ use iroh::endpoint::Connection;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::net::{NetError, conn_info};
+use super::net::{NetError, StreamStats, conn_info};
 use super::{Backoff, EngineError, EngineResult, Inner, wait};
 use crate::api::Event;
 use crate::db::{Db, DirRow, FileRow, TransferRow};
@@ -758,6 +758,8 @@ async fn fetch_data(
         tokio::task::spawn_blocking(move || write_blocks(&inner, ctx, rx))
     };
 
+    let stats = StreamStats::start(conn);
+    let mut received = 0u64;
     let mut read_result: Result<(), DlError> = Ok(());
     for b in start..block_count(f.size) {
         let mut buf = vec![0u8; block_len(f.size, b) as usize];
@@ -769,6 +771,7 @@ async fn fetch_data(
             read_result = Err(DlError::Retry(format!("Connection to {name} lost")));
             break;
         }
+        received += buf.len() as u64;
         if tx.send((b, buf)).await.is_err() {
             break; // The writer stopped; its error explains why.
         }
@@ -778,6 +781,11 @@ async fn fetch_data(
     let write_result = writer
         .await
         .map_err(|e| DlError::Fatal(format!("writer crashed: {e}")))?;
+    let outcome = match (&write_result, &read_result) {
+        (Ok(()), Ok(())) => "complete".to_owned(),
+        (Err(e), _) | (_, Err(e)) => format!("ended early: {e:?}"),
+    };
+    stats.log(conn, id, "receive", received, &outcome);
     write_result?;
     read_result
 }

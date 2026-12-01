@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::{
-    Connection, ControllerFactory, PathEvent, QuicTransportConfig, RecvStream, SendStream, VarInt,
-    presets,
+    Connection, ConnectionStats, ControllerFactory, FrameStats, PathEvent, QuicTransportConfig,
+    RecvStream, SendStream, VarInt, presets,
 };
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr};
 use n0_future::StreamExt;
@@ -77,13 +77,25 @@ pub(super) async fn bind_endpoint(
     Ok(endpoint)
 }
 
-/// Per-stream flow-control window. A single QUIC stream can have at most one
-/// window of data in flight per round trip, so throughput is capped at
-/// `window / RTT`. The library default (1.25 MiB, tuned for 100 Mbit/s at
-/// 100 ms) limits a 40 ms path to about 30 MB/s; 64 MiB allows more than
-/// 1 GB/s at that latency. Memory is only used while data is actually in
-/// flight.
-const STREAM_WINDOW: u32 = 64 * 1024 * 1024;
+/// Per-stream flow-control window: how much data the sender may have
+/// unacknowledged or unread on one stream. Throughput is capped at
+/// `window / RTT` (2 MiB: about 50 MB/s at 40 ms, 200 MB/s at 10 ms).
+///
+/// It can't simply be made larger. noq (iroh's QUIC) keeps each received
+/// full packet as its own buffer chunk until the application reads it, and
+/// closes the connection with "too many gaps in stream buffer" once a stream
+/// holds more than `NOQ_COMPACT_THRESHOLD` chunks, even when no data is
+/// missing. That happens whenever the receiver's disk and hashing fall
+/// behind the network. A 64 MiB window let that happen about once a second
+/// on a fast link; the window must stay below that many packets.
+const STREAM_WINDOW: u32 = 2 * 1024 * 1024;
+
+/// `COMPACT_THRESHOLD` in noq-proto 1.4.0 (`connection/assembler.rs`).
+const NOQ_COMPACT_THRESHOLD: u32 = 2048;
+/// Smallest stream payload per packet: QUIC's minimum MTU (1200) less
+/// packet and frame headers.
+const MIN_STREAM_PAYLOAD: u32 = 1100;
+const _: () = assert!(STREAM_WINDOW / MIN_STREAM_PAYLOAD < NOQ_COMPACT_THRESHOLD);
 
 fn transport_config(congestion: Congestion) -> QuicTransportConfig {
     // The congestion controller only paces what this side sends, so each
@@ -328,6 +340,80 @@ pub(super) fn same_network(ours: &[IpAddr], theirs: &[IpAddr]) -> bool {
 }
 
 /// Which path the connection is using right now.
+/// Connection counters at the start of a file stream, so the log line at
+/// its end can report what happened during that stream alone.
+pub(super) struct StreamStats {
+    started: Instant,
+    conn: ConnectionStats,
+}
+
+impl StreamStats {
+    pub(super) fn start(conn: &Connection) -> Self {
+        Self {
+            started: Instant::now(),
+            conn: conn.stats(),
+        }
+    }
+
+    /// Logs one line with the rate and what QUIC saw while the stream ran:
+    /// round trip, congestion window, losses and ACKs. Enough to tell a
+    /// lossy link from a slow disk or a congestion-limited sender.
+    pub(super) fn log(
+        &self,
+        conn: &Connection,
+        transfer: &str,
+        role: &str,
+        bytes: u64,
+        outcome: &str,
+    ) {
+        let secs = self.started.elapsed().as_secs_f64();
+        if secs <= 0.0 {
+            return;
+        }
+        let now = conn.stats();
+        let sent = now.sent_packets.saturating_sub(self.conn.sent_packets);
+        let lost = now.lost_packets.saturating_sub(self.conn.lost_packets);
+        let loss_pct = if sent > 0 {
+            lost as f64 * 100.0 / sent as f64
+        } else {
+            0.0
+        };
+        let acks = |f: &FrameStats| f.acks + f.path_acks;
+        let acks_tx = acks(&now.frame_tx).saturating_sub(acks(&self.conn.frame_tx));
+        let acks_rx = acks(&now.frame_rx).saturating_sub(acks(&self.conn.frame_rx));
+        let path = conn.paths().iter().find(|p| p.is_selected()).map(|p| {
+            (
+                matches!(p.remote_addr(), TransportAddr::Relay(_)),
+                p.stats(),
+            )
+        });
+        let kind = match &path {
+            Some((true, _)) => "relay",
+            Some((false, _)) => "direct",
+            None => "unknown",
+        };
+        let p = path.map(|(_, s)| s).unwrap_or_default();
+        tracing::info!(
+            transfer,
+            role,
+            path = kind,
+            "stream {outcome}: {} in {secs:.1}s ({:.1} MB/s); rtt {} ms, cwnd {} KiB, \
+             bandwidth estimate {}, mtu {}; packets sent {sent}, lost {lost} ({loss_pct:.2}%), \
+             congestion events {} (spurious {}); acks sent {acks_tx}, received {acks_rx}",
+            crate::types::format_bytes(bytes),
+            bytes as f64 / secs / 1e6,
+            p.rtt.as_millis(),
+            p.cwnd / 1024,
+            p.bandwidth_estimate
+                .map(|b| format!("{:.1} MB/s", b as f64 / 8e6))
+                .unwrap_or_else(|| "n/a".into()),
+            p.current_mtu,
+            p.congestion_events,
+            p.spurious_congestion_events,
+        );
+    }
+}
+
 pub(super) fn conn_info(conn: &Connection) -> Option<ConnInfo> {
     let paths = conn.paths();
     let selected = paths.iter().find(|p| p.is_selected())?;
