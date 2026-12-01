@@ -227,9 +227,10 @@ gigapair config set upload_limit_kib 20000    # about 20 MB/s; 0 is unlimited
 gigapair config set direct_only true          # file data never goes through a relay (setup still does)
 gigapair config set relay_url https://relay.example.com
 gigapair config set relay_url ""              # back to the public relays
+gigapair config set congestion bbr            # experimental, may help on Wi-Fi; restart the service to apply
 ```
 
-Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `relay_url`, `discovery`, `upload_limit_kib`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
+Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion` (`cubic` or `bbr`), `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
 
 **Service and logs:**
 

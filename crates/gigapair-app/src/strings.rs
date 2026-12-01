@@ -100,6 +100,10 @@ pub const SETTINGS_DISCOVERY: &str =
     "Let contacts find this device after network changes (publishes only the relay address)";
 pub const SETTINGS_RELAY: &str = "Custom relay URL (empty: public n0 relays)";
 pub const SETTINGS_LIMIT: &str = "Upload limit in KiB/s (0: unlimited)";
+pub const SETTINGS_CONGESTION: &str = "Sending pace (congestion control)";
+pub const CONGESTION_CUBIC: &str = "Cubic";
+pub const CONGESTION_BBR: &str = "BBR";
+pub const SETTINGS_CONGESTION_NOTE: &str = "Experimental. Applies to what this device sends, after the service restarts. Cubic (the default) slows down whenever packets are lost; BBR paces by the measured speed instead, which may help on Wi-Fi or other lossy links. Send the same file a few times with each and keep the faster one.";
 pub const SETTINGS_NODE: &str = "This device's id";
 pub const SETTINGS_UPDATES: &str = "Version and updates";
 pub const CHECK_UPDATES: &str = "Check for updates";

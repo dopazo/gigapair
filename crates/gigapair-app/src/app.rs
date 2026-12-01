@@ -2571,6 +2571,25 @@ impl GigapairApp {
                             })),
                     ),
             )
+            .child(label(s::SETTINGS_CONGESTION))
+            .child(
+                h_flex().gap(px(6.)).children(
+                    [
+                        ("cc-cubic", s::CONGESTION_CUBIC, "cubic"),
+                        ("cc-bbr", s::CONGESTION_BBR, "bbr"),
+                    ]
+                    .map(|(id, text, value)| {
+                        let selected = self.config_str("congestion") == value;
+                        Button::new(id)
+                            .label(text)
+                            .when(selected, |b| b.primary())
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.set_config("congestion", value.to_owned(), window, cx)
+                            }))
+                    }),
+                ),
+            )
+            .child(note(s::SETTINGS_CONGESTION_NOTE))
             .child(note(s::RESTART_NOTE))
             .child(label(s::SETTINGS_SHORTCUTS))
             .child(

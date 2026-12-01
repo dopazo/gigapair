@@ -32,6 +32,19 @@ pub enum Theme {
     Dark,
 }
 
+/// How this device paces the data it sends (QUIC congestion control).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Congestion {
+    /// Slows down on every lost packet. The QUIC default.
+    #[default]
+    Cubic,
+    /// Paces by the measured bandwidth and round trip, so a lost packet
+    /// doesn't cut the speed. May help on Wi-Fi or other lossy links;
+    /// experimental.
+    Bbr,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeedContact {
     pub name: String,
@@ -65,6 +78,8 @@ pub struct Config {
     pub discovery: bool,
     /// Upload limit in KiB/s; none means unlimited (RF-17).
     pub upload_limit_kib: Option<u64>,
+    /// Congestion control for what this device sends.
+    pub congestion: Congestion,
     /// How many incoming transfers download at the same time.
     pub max_parallel_downloads: u32,
     pub key_storage: KeyStorage,
@@ -86,6 +101,7 @@ impl Default for Config {
             relay_url: None,
             discovery: true,
             upload_limit_kib: None,
+            congestion: Congestion::Cubic,
             max_parallel_downloads: 1,
             key_storage: KeyStorage::Auto,
             relay_notice_shown: false,
@@ -133,6 +149,7 @@ pub const KEYS: &[&str] = &[
     "relay_url",
     "discovery",
     "upload_limit_kib",
+    "congestion",
     "max_parallel_downloads",
     "key_storage",
 ];
@@ -203,6 +220,13 @@ impl Config {
             "relay_url" => self.relay_url.clone(),
             "discovery" => Some(self.discovery.to_string()),
             "upload_limit_kib" => self.upload_limit_kib.map(|v| v.to_string()),
+            "congestion" => Some(
+                match self.congestion {
+                    Congestion::Cubic => "cubic",
+                    Congestion::Bbr => "bbr",
+                }
+                .to_owned(),
+            ),
             "max_parallel_downloads" => Some(self.max_parallel_downloads.to_string()),
             "key_storage" => Some(
                 match self.key_storage {
@@ -264,6 +288,13 @@ impl Config {
                         Ok(n) => Some(n),
                         Err(_) => return Err(invalid("use a number of KiB/s, or 0 for no limit")),
                     },
+                }
+            }
+            "congestion" => {
+                self.congestion = match value.to_ascii_lowercase().as_str() {
+                    "" | "cubic" => Congestion::Cubic,
+                    "bbr" => Congestion::Bbr,
+                    _ => return Err(invalid("use cubic or bbr")),
                 }
             }
             "max_parallel_downloads" => {
@@ -355,6 +386,10 @@ auto_accept = true
         assert!(c.set("theme", "blue").is_err());
         c.set("direct_only", "on").unwrap();
         c.set("upload_limit_kib", "2048").unwrap();
+        assert_eq!(c.get("congestion").unwrap().as_deref(), Some("cubic"));
+        c.set("congestion", "BBR").unwrap();
+        assert_eq!(c.congestion, Congestion::Bbr);
+        assert!(c.set("congestion", "reno").is_err());
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
     }

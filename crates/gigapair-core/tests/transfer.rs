@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use gigapair_core::api::{Event, Request, Response};
-use gigapair_core::config::{Config, KeyStorage};
+use gigapair_core::config::{Config, Congestion, KeyStorage};
 use gigapair_core::db::Db;
 use gigapair_core::dirs::AppDirs;
 use gigapair_core::engine::{Engine, EngineOptions, NetworkMode};
@@ -277,6 +277,32 @@ async fn folder_transfer_with_manual_accept() {
     };
     assert!(h.is_empty());
     assert!(got.join("notes.txt").exists());
+
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bbr_congestion_control_transfers_intact() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bbr = |c: &mut Config| c.congestion = Congestion::Bbr;
+    let a = start(&tmp.path().join("a"), bbr).await;
+    let b = start(&tmp.path().join("b"), bbr).await;
+    pair(&a, &b, "bob", "alice").await;
+    b.handle(Request::ContactTrust {
+        contact: "alice".into(),
+        auto_accept: true,
+    })
+    .await;
+
+    let file = tmp.path().join("src/clip.bin");
+    let data = write_file(&file, 9 * 1024 * 1024 + 123, 11);
+    let (t, _) = a.send_files("bob", vec![file]).await.unwrap();
+    wait_for(&b, &t.id, "done", status_is(TransferStatus::Completed)).await;
+    assert_eq!(
+        std::fs::read(tmp.path().join("b/downloads/clip.bin")).unwrap(),
+        data
+    );
 
     a.shutdown().await;
     b.shutdown().await;

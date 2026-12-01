@@ -44,6 +44,7 @@ Other causes:
 | Devices in different places, one behind CGNAT (common on mobile and some fiber connections) or a strict corporate firewall | Often unavoidable; the relay is the fallback. The user may run their own relay: `gigapair config set relay_url https://relay.example.com`, then restart the service |
 | The user wants data never to go through a relay | `gigapair config set direct_only on`. Transfers that can't connect directly then fail with `No direct connection to <name> (direct only is on)` instead of relaying |
 | Slow even with `[direct]` | Check the sender's `gigapair config get upload_limit_kib` (empty means unlimited), and the disks on both sides |
+| Slow on Wi-Fi with `[direct]`, no upload limit | Experimental: on the sending device try `gigapair config set congestion bbr`, restart the service (`gigapair service stop`, then `gigapair service start`) and compare a few sends of the same file; `cubic` is the default. Devices on the same Wi-Fi share the air: each byte crosses it twice |
 | Several incoming transfers, only one moves | By design: `max_parallel_downloads` is 1 by default (1–8) |
 | The computer sleeps mid-transfer | `gigapair config get keep_awake` should be `true` |
 

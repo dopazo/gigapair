@@ -147,6 +147,7 @@ Pick the polling interval from the ETA; a large transfer needs no checks every f
 | `relay_url` | full URL, e.g. `https://relay.example.com` | public relays | Restart the service to apply |
 | `discovery` | on/off | on | Publish this device's relay URL (not its IP) so contacts find it after a network change. Restart to apply |
 | `upload_limit_kib` | KiB/s, `0` for none | none | `20000` ≈ 20 MB/s |
+| `congestion` | `cubic`, `bbr` | `cubic` | Experimental: how this device paces what it sends. `bbr` may help on Wi-Fi or lossy links; compare both. Restart to apply |
 | `max_parallel_downloads` | 1–8 | 1 | Incoming transfers downloading at once. Lowering it needs a restart |
 | `key_storage` | `auto`, `keyring`, `file` | `auto` | Where the node key lives. Restart to apply |
 
