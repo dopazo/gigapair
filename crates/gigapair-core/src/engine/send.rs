@@ -10,7 +10,7 @@ use iroh::endpoint::{Connection, SendStream};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
-use super::net::{NetError, conn_info};
+use super::net::{NetError, StreamStats, conn_info};
 use super::{Backoff, EngineError, EngineResult, Inner, new_id, wait};
 use crate::db::{DirRow, FileRow, TransferRow};
 use crate::manifest::{self, BLOCK_SIZE, HashError, block_count};
@@ -581,6 +581,8 @@ pub(super) async fn serve_get(
     inner.set_note(id, None);
 
     let base: u64 = files.iter().filter(|g| g.idx < file).map(|g| g.size).sum();
+    let stats = StreamStats::start(conn);
+    let mut sent = 0u64;
     let result = stream_file(
         inner,
         id,
@@ -589,6 +591,7 @@ pub(super) async fn serve_get(
         len,
         base + offset,
         &serving,
+        &mut sent,
     )
     .await;
     // A stream from a dead connection can end long after the receiver came
@@ -609,6 +612,11 @@ pub(super) async fn serve_get(
         // Wait until the receiver has the data before going idle.
         let _ = tokio::time::timeout(Duration::from_secs(30), send.stopped()).await;
     }
+    let outcome = match &result {
+        Ok(()) => "complete".to_owned(),
+        Err(e) => format!("ended early: {e}"),
+    };
+    stats.log(conn, id, "send", sent, &outcome);
     inner.flush_progress(id);
     if current
         && inner.live().get(id).is_none_or(|l| l.serving.is_none())
@@ -627,6 +635,9 @@ pub(super) async fn serve_get(
     result
 }
 
+/// Streams `len` bytes of `file`; `sent` counts what was written, also when
+/// it stops early.
+#[allow(clippy::too_many_arguments)]
 async fn stream_file(
     inner: &Arc<Inner>,
     id: &str,
@@ -635,17 +646,17 @@ async fn stream_file(
     len: u64,
     start_done: u64,
     token: &CancellationToken,
+    sent: &mut u64,
 ) -> Result<(), NetError> {
     let mut buf = vec![0u8; CHUNK];
-    let mut sent = 0u64;
     // The upload limit is paced over a window that restarts whenever the
     // limit changes, so bytes sent before (unlimited, or at another rate)
     // never turn into a long sleep.
     let mut window_limit = None;
     let mut window_start = Instant::now();
     let mut window_sent = 0u64;
-    while sent < len {
-        let want = ((len - sent) as usize).min(CHUNK);
+    while *sent < len {
+        let want = ((len - *sent) as usize).min(CHUNK);
         let n = tokio::select! {
             _ = token.cancelled() => return Err(NetError::Connect("stopped".into())),
             r = file.read(&mut buf[..want]) => r?,
@@ -657,8 +668,8 @@ async fn stream_file(
             _ = token.cancelled() => return Err(NetError::Connect("stopped".into())),
             r = tokio::io::AsyncWriteExt::write_all(send, &buf[..n]) => r?,
         }
-        sent += n as u64;
-        inner.progress(id, start_done + sent);
+        *sent += n as u64;
+        inner.progress(id, start_done + *sent);
 
         let limit = inner.config().upload_limit_kib.filter(|k| *k > 0);
         if limit != window_limit {
