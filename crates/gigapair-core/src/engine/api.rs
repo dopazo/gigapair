@@ -13,6 +13,16 @@ use crate::types::{
 };
 use crate::wire::{Notice, PROTOCOL_VERSION, PeerRequest};
 
+/// Settings read once, when the service starts. Clients learn that one
+/// changed from `StatusInfo::restart_needed`.
+const RESTART_KEYS: [&str; 5] = [
+    "relay_url",
+    "discovery",
+    "key_storage",
+    "congestion_local",
+    "congestion_internet",
+];
+
 impl super::Engine {
     /// Handles one client request. `Hello`, `Subscribe`, `Shutdown` and
     /// `Reset` are connection-level and handled by the service.
@@ -216,6 +226,18 @@ impl Inner {
                 self.retry(&id).await?
             }
 
+            Request::Relay { id, allow } => {
+                let id = self.resolve_transfer(&id)?;
+                let row = self.row(&id)?;
+                if row.status.is_terminal() || row.direction != Direction::Send {
+                    return Err(EngineError::user(
+                        "only the sending device decides about the relay, while the transfer is unfinished",
+                    ));
+                }
+                send::answer_relay(self, &row, allow)?;
+                Response::Transfer(self.info_or_err(&id)?)
+            }
+
             Request::ConfigGet { key } => {
                 let cfg = self.config().clone();
                 let keys: Vec<&str> = match &key {
@@ -278,6 +300,7 @@ impl Inner {
                     r.direction == Direction::Receive && r.status == TransferStatus::PendingAccept
                 })
                 .count() as u32,
+            restart_needed: self.restart_needed(&cfg),
         }
     }
 
@@ -549,7 +572,22 @@ impl Inner {
         }
     }
 
-    fn config_set(&self, key: &str, value: &str) -> EngineResult<()> {
+    /// Fewer parallel downloads than the running service allows: slots are
+    /// only taken away by a restart.
+    fn slots_lowered(&self) -> bool {
+        (self.config().max_parallel_downloads as u64) < self.slot_count.load(Ordering::Relaxed)
+    }
+
+    /// Whether a setting differs from what the running service started
+    /// with and only a restart applies it.
+    fn restart_needed(&self, now: &crate::config::Config) -> bool {
+        self.slots_lowered()
+            || RESTART_KEYS
+                .iter()
+                .any(|k| now.get(k).ok() != self.started_with.get(k).ok())
+    }
+
+    fn config_set(self: &Arc<Self>, key: &str, value: &str) -> EngineResult<()> {
         if key == "download_dir" && !value.trim().is_empty() {
             let p = PathBuf::from(value.trim());
             if !p.is_absolute() {
@@ -572,16 +610,17 @@ impl Inner {
             }
         }
         self.save_config()?;
-        if matches!(
-            key,
-            "relay_url" | "discovery" | "key_storage" | "congestion_local" | "congestion_internet"
-        ) || (key == "max_parallel_downloads"
-            && (self.config().max_parallel_downloads as u64)
-                < self.slot_count.load(Ordering::Relaxed))
-        {
-            self.emit(Event::Notice {
-                message: format!("Restart the Gigapair service to apply {key}"),
-            });
+        // Transfers waiting for an answer don't need one any more.
+        if key == "ask_before_relay" && !self.config().ask_before_relay {
+            for row in self.db.active_transfers()? {
+                let asked = self
+                    .live()
+                    .get(&row.id)
+                    .is_some_and(|l| l.relay_question.is_some());
+                if asked {
+                    send::answer_relay(self, &row, false)?;
+                }
+            }
         }
         Ok(())
     }

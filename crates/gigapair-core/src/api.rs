@@ -96,6 +96,13 @@ pub enum Request {
         id: String,
     },
 
+    /// Answers `TransferInfo::relay_question`: send through the relay, or
+    /// look for a direct connection again.
+    Relay {
+        id: String,
+        allow: bool,
+    },
+
     /// `None` lists every setting.
     ConfigGet {
         key: Option<String>,
@@ -175,6 +182,9 @@ pub struct StatusInfo {
     pub download_dir: String,
     pub active_transfers: u32,
     pub pending_requests: u32,
+    /// A setting changed that only applies once the service restarts.
+    #[serde(default)]
+    pub restart_needed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -204,10 +214,9 @@ pub enum Event {
 }
 
 /// Explanation shown the first time a relay is used (spec, "Arquitectura").
-pub const RELAY_NOTICE: &str = "This transfer goes through a relay because a direct connection \
-could not be made. The relay only forwards end-to-end encrypted data and cannot read your files, \
-but it can see both devices' IP addresses, when you transfer and how much. You can turn on \
-\"direct only\" or use your own relay in the settings.";
+pub const RELAY_NOTICE: &str = "A relay can't open your files, which are end-to-end encrypted. \
+It does see both IP addresses, when you send and how much. To avoid relays, turn on \
+\"direct only\" in the settings.";
 
 /// The service's answer to a request it can't read: one added after its
 /// version, from a newer app or CLI. Normally an older service is restarted
@@ -220,12 +229,36 @@ pub fn unknown_request(service_version: &str) -> String {
     )
 }
 
-/// Shown next to a relayed transfer when the other device looks to be on
-/// the same local network.
-pub fn same_network_hint(name: &str) -> String {
+/// What using a relay means and what to check first, for the question of
+/// whether to use it anyway.
+pub fn relay_advice(name: &str, same_network: bool) -> String {
+    let check = if same_network {
+        same_network_hint(name)
+    } else {
+        "Before continuing, check on both devices: VPN off, Gigapair allowed in the firewall, \
+same Wi-Fi if you're together."
+            .to_owned()
+    };
     format!(
-        "You and {name} seem to be behind the same router, but a direct connection could not be made. Make sure both devices are on the same network (the same Wi-Fi name, or both on cable) and send again."
+        "The files would go through a relay, a server in between. It works, but it's usually much slower than a direct connection. {check}"
     )
+}
+
+/// Next to an unfinished transfer that goes through a relay.
+pub fn relay_in_use(name: &str, same_network: bool) -> String {
+    let text = format!(
+        "Gigapair couldn't connect directly to {name}, so this goes through a relay, a server in between. It works, but it's usually slower."
+    );
+    if same_network {
+        format!("{text} {}", same_network_hint(name))
+    } else {
+        text
+    }
+}
+
+/// What to do when the other device looks to be on the same local network.
+fn same_network_hint(name: &str) -> String {
+    format!("You and {name} seem to share a router. Put both on the same Wi-Fi, or on cable.")
 }
 
 #[cfg(test)]
@@ -246,7 +279,14 @@ mod tests {
             file_count: 1,
             speed_bps: 0,
             eta_secs: None,
+            stats: Some(crate::types::TransferStats {
+                avg_bps: 1,
+                peak_bps: 2,
+                active_ms: 3,
+            }),
+            speed_samples: vec![1, 2],
             conn: None,
+            relay_question: None,
             error: None,
             note: None,
             dest_dir: None,
@@ -352,6 +392,10 @@ mod tests {
             Request::ConfigGet { key: None },
             Request::History { limit: 3 },
             Request::CheckUpdate,
+            Request::Relay {
+                id: "ab".into(),
+                allow: true,
+            },
             Request::HistoryRemove { id: "ab".into() },
             Request::TransferDetails { id: "ab".into() },
         ] {

@@ -14,7 +14,7 @@ use gigapair_core::db::Db;
 use gigapair_core::dirs::AppDirs;
 use gigapair_core::engine::{Engine, EngineOptions, NetworkMode};
 use gigapair_core::keys;
-use gigapair_core::types::{Direction, TransferInfo, TransferStatus};
+use gigapair_core::types::{ConnKind, Direction, TransferInfo, TransferStatus};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -499,7 +499,11 @@ async fn sender_restart_and_pause_resume() {
     let id = t.id.clone();
 
     // Receiver pauses, then resumes.
-    wait_for(&b, &id, "started", |t| t.done_bytes > 2 * 1024 * 1024).await;
+    let t = wait_for(&b, &id, "started", |t| {
+        t.done_bytes > 6 * 1024 * 1024 && !t.speed_samples.is_empty()
+    })
+    .await;
+    assert!(t.stats.is_some());
     let r = b.handle(Request::Pause { id: id.clone() }).await;
     assert!(
         matches!(r, Response::Transfer(ref t) if t.status == TransferStatus::Paused),
@@ -530,6 +534,16 @@ async fn sender_restart_and_pause_resume() {
         data
     );
     wait_for(&a, &id, "sender done", status_is(TransferStatus::Completed)).await;
+    // The sender was limited to 4 MiB/s. Its speed was measured in two
+    // halves, around a restart; the pause isn't part of the average.
+    for (who, e) in [("sender", &a), ("receiver", &b)] {
+        let t = e.transfer(&id).unwrap();
+        let s = t.stats.expect("a finished transfer has its speed");
+        assert!(s.peak_bps >= s.avg_bps, "{who}: {s:?}");
+        assert!((2_000_000..12_000_000).contains(&s.avg_bps), "{who}: {s:?}");
+        assert!(s.active_ms > 1_500, "{who}: {s:?}");
+        assert!(t.speed_samples.is_empty(), "{who}");
+    }
     a.shutdown().await;
     b.shutdown().await;
 }
@@ -625,6 +639,135 @@ async fn reject_cancel_and_unpair() {
 
     a.shutdown().await;
     b.shutdown().await;
+}
+
+/// Without a direct connection the sender asks first; nothing moves until
+/// it's allowed, a direct connection appears, or asking is turned off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn asks_before_using_a_relay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = start(&tmp.path().join("a"), |_| {}).await;
+    let b = start(&tmp.path().join("b"), |_| {}).await;
+    pair(&a, &b, "bob", "alice").await;
+    b.handle(Request::ContactTrust {
+        contact: "alice".into(),
+        auto_accept: true,
+    })
+    .await;
+    let send = async |name: &str| {
+        a.pretend_relay(true);
+        let file = tmp.path().join("src").join(name);
+        write_file(&file, 3 * 1024 * 1024, 4);
+        let (t, _) = a.send_files("bob", vec![file]).await.unwrap();
+        let t = wait_for(&a, &t.id, "the question", |t| t.relay_question.is_some()).await;
+        assert_eq!(b.transfer(&t.id).unwrap().done_bytes, 0);
+        t.id
+    };
+    let done = async |id: &str| {
+        let t = wait_for(&a, id, "sent", status_is(TransferStatus::Completed)).await;
+        assert_eq!(t.relay_question, None);
+        t.conn.unwrap().kind
+    };
+
+    // Only the sender decides.
+    let id = send("allowed.bin").await;
+    let answer = |allow| Request::Relay {
+        id: id.clone(),
+        allow,
+    };
+    assert!(matches!(
+        b.handle(answer(true)).await,
+        Response::Error { .. }
+    ));
+    // "Look again" finds nothing and asks again.
+    a.handle(answer(false)).await;
+    wait_for(&a, &id, "looking again", |t| t.relay_question.is_none()).await;
+    wait_for(&a, &id, "asked again", |t| t.relay_question.is_some()).await;
+    a.handle(answer(true)).await;
+    assert_eq!(done(&id).await, ConnKind::Relay);
+
+    // An answer while it looks again counts at once: no second question.
+    let id = send("meanwhile.bin").await;
+    for allow in [false, true] {
+        a.handle(Request::Relay {
+            id: id.clone(),
+            allow,
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let t = wait_for(&a, &id, "sent or asked again", |t| {
+        t.relay_question.is_some() || t.status == TransferStatus::Completed
+    })
+    .await;
+    assert_eq!(t.relay_question, None);
+
+    // A direct connection answers by itself.
+    let id = send("direct.bin").await;
+    a.pretend_relay(false);
+    assert_eq!(done(&id).await, ConnKind::Direct);
+
+    let id = send("setting.bin").await;
+    a.handle(Request::ConfigSet {
+        key: "ask_before_relay".into(),
+        value: "off".into(),
+    })
+    .await;
+    assert_eq!(done(&id).await, ConnKind::Relay);
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+/// A contact that closes shows offline soon, not after the next round of
+/// pings (45 s).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_contact_that_leaves_shows_offline_soon() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = start(&tmp.path().join("a"), |_| {}).await;
+    let b = start(&tmp.path().join("b"), |_| {}).await;
+    pair(&a, &b, "bob", "alice").await;
+    let online = async |want: bool| {
+        loop {
+            if let Response::Contacts(list) = a.handle(Request::Contacts).await
+                && list[0].online == want
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(TIMEOUT, online(true)).await.unwrap();
+    // Past the first ping, so that isn't what notices.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    b.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(15), online(false))
+        .await
+        .expect("still shown online");
+    a.shutdown().await;
+}
+
+/// Changing a setting that is read at startup asks for a restart; changing
+/// it back doesn't.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restart_is_asked_for_only_while_needed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = start(&tmp.path().join("a"), |_| {}).await;
+    for (key, value, needed) in [
+        ("notifications", "false", false),
+        ("congestion_local", "bbr", true),
+        ("congestion_local", "cubic", false),
+    ] {
+        a.handle(Request::ConfigSet {
+            key: key.into(),
+            value: value.into(),
+        })
+        .await;
+        let Response::Status(st) = a.handle(Request::Status).await else {
+            panic!("no status");
+        };
+        assert_eq!(st.restart_needed, needed, "{key}={value}");
+    }
+    a.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

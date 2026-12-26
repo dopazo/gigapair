@@ -14,7 +14,7 @@ use iroh::endpoint::Connection;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::net::{NetError, ReceiveWindow, StreamStats, conn_info};
+use super::net::{NetError, ReceiveWindow, StreamStats};
 use super::{Backoff, EngineError, EngineResult, Inner, wait};
 use crate::api::Event;
 use crate::db::{Db, DirRow, FileRow, TransferRow};
@@ -204,6 +204,8 @@ pub(super) fn handle_offer(inner: &Arc<Inner>, remote: EndpointId, offer: Offer)
         created_at: now_secs(),
         finished_at: None,
         sources: Vec::new(),
+        meter: Default::default(),
+        relay_ok: false,
     };
     let files: Vec<FileRow> = offer
         .files
@@ -536,7 +538,10 @@ async fn wait_direct(
     }
     let deadline = Instant::now() + DIRECT_WAIT;
     loop {
-        if conn_info(conn).is_some_and(|c| c.kind == ConnKind::Direct) {
+        if inner
+            .conn_info(conn)
+            .is_some_and(|c| c.kind == ConnKind::Direct)
+        {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -608,7 +613,7 @@ async fn fetch_all(
     token: &CancellationToken,
 ) -> Result<(), DlError> {
     wait_direct(inner, conn, token, name).await?;
-    inner.set_conn(id, conn_info(conn));
+    inner.set_conn(id, inner.conn_info(conn));
     inner.set_note(id, None);
     inner.set_status(id, TransferStatus::Transferring);
 
@@ -656,7 +661,7 @@ async fn fetch_all(
             )
             .await?;
             // The path may have changed while downloading.
-            inner.set_conn(id, conn_info(conn));
+            inner.set_conn(id, inner.conn_info(conn));
         } else {
             // Empty file, or everything already on disk.
             OpenOptions::new()

@@ -22,6 +22,10 @@ use crate::wire::{
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const PING_INTERVAL: Duration = Duration::from_secs(45);
+const PING_TIMEOUT: Duration = Duration::from_secs(15);
+/// For a contact whose connection just closed. If it is there after all but
+/// slow to answer, the next round of pings corrects it.
+const RECHECK_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long to wait for the answer to a request.
 pub(super) const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -314,8 +318,10 @@ fn describe_paths(conn: &Connection) -> String {
 /// path opens (hole punching worked), when the selected path switches, and
 /// when paths close. `elapsed_ms` counts from the start of the connection.
 /// Also tells `pace` which kind of network the selected path is on.
-fn watch_paths(endpoint: &Endpoint, conn: &Connection, pace: Arc<Pace>, direction: &'static str) {
-    let endpoint = endpoint.clone();
+/// Once it closes, `inner.closed_tx` gets the peer checked.
+fn watch_paths(inner: &Inner, conn: &Connection, pace: Arc<Pace>, direction: &'static str) {
+    let endpoint = inner.endpoint.clone();
+    let closed = inner.closed_tx.clone();
     let conn = conn.clone();
     let peer = conn.remote_id().fmt_short();
     tokio::spawn(async move {
@@ -377,6 +383,7 @@ fn watch_paths(endpoint: &Endpoint, conn: &Connection, pace: Arc<Pace>, directio
             reason = ?conn.close_reason(),
             "connection closed"
         );
+        let _ = closed.send(conn.remote_id());
     });
 }
 
@@ -475,7 +482,7 @@ impl StreamStats {
     }
 }
 
-pub(super) fn conn_info(conn: &Connection) -> Option<ConnInfo> {
+fn conn_info(conn: &Connection) -> Option<ConnInfo> {
     let paths = conn.paths();
     let selected = paths.iter().find(|p| p.is_selected())?;
     Some(match selected.remote_addr() {
@@ -493,6 +500,19 @@ pub(super) fn conn_info(conn: &Connection) -> Option<ConnInfo> {
 }
 
 impl Inner {
+    /// Which path the connection is using right now.
+    pub(super) fn conn_info(&self, conn: &Connection) -> Option<ConnInfo> {
+        let mut info = conn_info(conn)?;
+        if self
+            .pretend_relay
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            info.kind = ConnKind::Relay;
+            info.relay = Some("relay.example.com".into());
+        }
+        Some(info)
+    }
+
     /// Whether the contact `peer` seems to be on this device's local
     /// network, going by the addresses of both devices.
     pub(super) fn peer_on_same_network(&self, peer: &str) -> bool {
@@ -580,7 +600,7 @@ impl Inner {
             paths = %describe_paths(&conn),
             "connected"
         );
-        watch_paths(&self.endpoint, &conn, pace, "outgoing");
+        watch_paths(self, &conn, pace, "outgoing");
         self.conns.lock().await.insert(peer, conn.clone());
         Ok(conn)
     }
@@ -726,7 +746,7 @@ pub(super) async fn accept_loop(inner: Arc<Inner>) {
                         paths = %describe_paths(&conn),
                         "accepted connection"
                     );
-                    watch_paths(&inner.endpoint, &conn, pace, "incoming");
+                    watch_paths(&inner, &conn, pace, "incoming");
                     handle_conn(inner, conn).await
                 }
                 Err(e) => tracing::info!(
@@ -872,50 +892,67 @@ async fn handle_stream(
 }
 
 /// Pings every contact periodically to show who is online, and wakes
-/// waiting transfers when a contact comes back.
-pub(super) async fn ping_loop(inner: Arc<Inner>) {
+/// waiting transfers when a contact comes back. A contact whose connection
+/// closed is checked right away.
+pub(super) async fn ping_loop(
+    inner: Arc<Inner>,
+    mut closed: tokio::sync::mpsc::UnboundedReceiver<EndpointId>,
+) {
     // Let the endpoint find its relay first.
     tokio::select! {
         _ = inner.shutdown.cancelled() => return,
         _ = tokio::time::sleep(Duration::from_secs(2)) => {}
     }
+    let mut every = tokio::time::interval(PING_INTERVAL);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        let contacts = inner.db.contacts().unwrap_or_default();
-        let mut tasks = Vec::new();
-        for c in contacts {
-            let Ok(id) = c.node_id.parse::<EndpointId>() else {
-                continue;
-            };
-            let inner = inner.clone();
-            tasks.push(tokio::spawn(async move {
-                let req = PeerRequest::Ping {
-                    addr: Some(advertised_addr(&inner, true)),
-                };
-                let ok = matches!(
-                    tokio::time::timeout(Duration::from_secs(15), inner.request(id, &req)).await,
-                    Ok(Ok(PeerResponse::Pong { .. }))
-                );
-                let was = inner.is_online(&c.node_id);
-                if ok != was {
-                    tracing::info!(
-                        peer = %id.fmt_short(),
-                        "contact is now {}",
-                        if ok { "online" } else { "offline" }
-                    );
-                }
-                inner.set_online(&c.node_id, ok);
-                if ok && !was {
-                    inner.wake_peer(&c.node_id);
-                }
-            }));
-        }
-        for t in tasks {
-            let _ = t.await;
-        }
         tokio::select! {
             _ = inner.shutdown.cancelled() => return,
-            _ = tokio::time::sleep(PING_INTERVAL) => {}
+            _ = every.tick() => {
+                for c in inner.db.contacts().unwrap_or_default() {
+                    if let Ok(id) = c.node_id.parse::<EndpointId>() {
+                        tokio::spawn(ping(inner.clone(), id, PING_TIMEOUT));
+                    }
+                }
+            }
+            Some(id) = closed.recv() => {
+                let inner = inner.clone();
+                tokio::spawn(async move {
+                    // Both devices may be replacing the connection.
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    if inner.is_online(&id.to_string()) && inner.is_contact(&id) {
+                        ping(inner, id, RECHECK_TIMEOUT).await;
+                    }
+                });
+            }
         }
+    }
+}
+
+/// Asks one contact whether it's there and records the answer.
+async fn ping(inner: Arc<Inner>, id: EndpointId, timeout: Duration) {
+    let req = PeerRequest::Ping {
+        addr: Some(advertised_addr(&inner, true)),
+    };
+    let ok = matches!(
+        tokio::time::timeout(timeout, inner.request(id, &req)).await,
+        Ok(Ok(PeerResponse::Pong { .. }))
+    );
+    if inner.shutdown.is_cancelled() {
+        return;
+    }
+    let node = id.to_string();
+    let was = inner.is_online(&node);
+    if ok != was {
+        tracing::info!(
+            peer = %id.fmt_short(),
+            "contact is now {}",
+            if ok { "online" } else { "offline" }
+        );
+    }
+    inner.set_online(&node, ok);
+    if ok && !was {
+        inner.wake_peer(&node);
     }
 }
 

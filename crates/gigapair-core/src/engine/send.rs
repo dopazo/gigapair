@@ -11,11 +11,11 @@ use tokio::io::AsyncSeekExt;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::net::{NetError, StreamStats, conn_info};
-use super::{Backoff, EngineError, EngineResult, Inner, new_id, wait};
+use super::net::{NetError, StreamStats};
+use super::{Backoff, EngineError, EngineResult, Inner, NetworkMode, new_id, wait};
 use crate::db::{DirRow, FileRow, TransferRow};
 use crate::manifest::{self, BLOCK_SIZE, HashError, block_count};
-use crate::types::{ConnKind, Direction, TransferInfo, TransferStatus, now_secs};
+use crate::types::{ConnInfo, ConnKind, Direction, TransferInfo, TransferStatus, now_secs};
 use crate::wire::{
     ErrorCode, Notice, Offer, OfferDir, OfferFile, OfferState, PeerRequest, PeerResponse, write_msg,
 };
@@ -23,6 +23,10 @@ use crate::wire::{
 const CHUNK: usize = 1024 * 1024;
 /// Chunks read from disk ahead of the network.
 const READ_AHEAD_CHUNKS: usize = 8;
+
+/// How long to wait for a direct connection before asking about the relay.
+/// Shorter than the receiver waits for an answer (`ANSWER_TIMEOUT`).
+const RELAY_GRACE: Duration = Duration::from_secs(10);
 
 /// Scans `paths`, records a new outgoing transfer and starts hashing.
 pub(super) async fn create(
@@ -61,6 +65,8 @@ pub(super) async fn create(
         created_at: now_secs(),
         finished_at: None,
         sources,
+        meter: Default::default(),
+        relay_ok: false,
     };
     let files: Vec<FileRow> = scan
         .files
@@ -463,6 +469,68 @@ pub(super) async fn serve_hashes(
     Ok(())
 }
 
+/// Whether sending over `path` needs the user's permission.
+fn asks_about(inner: &Inner, row: &TransferRow, path: &ConnInfo) -> bool {
+    path.kind == ConnKind::Relay && !row.relay_ok && inner.config().ask_before_relay
+}
+
+/// The path data would take. A connection often starts on a relay and turns
+/// direct a moment later, so give it that moment before asking about the
+/// relay; once asked, answer right away. Also returns whether to ask.
+async fn path_for_data(
+    inner: &Arc<Inner>,
+    conn: &Connection,
+    row: &TransferRow,
+) -> (Option<ConnInfo>, bool) {
+    let asked = inner
+        .live()
+        .get(&row.id)
+        .is_some_and(|l| l.relay_question.is_some());
+    // Loopback (tests) has nothing to wait for.
+    let grace = match inner.network {
+        NetworkMode::Internet => RELAY_GRACE,
+        NetworkMode::LocalOnly => RELAY_GRACE / 10,
+    };
+    let deadline = Instant::now() + grace;
+    loop {
+        let info = inner.conn_info(conn);
+        // Read again each time: the answer can come while it looks.
+        let ask = info.as_ref().is_some_and(|c| {
+            let now = inner.db.transfer(&row.id).ok().flatten();
+            asks_about(inner, now.as_ref().unwrap_or(row), c)
+        });
+        if !ask || asked || Instant::now() >= deadline || conn.close_reason().is_some() {
+            return (info, ask);
+        }
+        inner.set_note(
+            &row.id,
+            Some(format!(
+                "Looking for a direct connection to {}",
+                row.peer_name
+            )),
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// The user's answer about the relay. Without permission, it looks for a
+/// direct connection again and asks again if there is none.
+pub(super) fn answer_relay(inner: &Arc<Inner>, row: &TransferRow, allow: bool) -> EngineResult<()> {
+    if allow {
+        inner.db.allow_relay(&row.id)?;
+    }
+    inner.set_relay_question(&row.id, None);
+    // Makes the receiver ask for the data now.
+    inner.notify_peer(
+        row.peer.clone(),
+        PeerRequest::Notice {
+            transfer_id: row.id.clone(),
+            notice: Notice::Resumed,
+        },
+    );
+    Ok(())
+}
+
 pub(super) async fn serve_get(
     inner: &Arc<Inner>,
     conn: &Connection,
@@ -523,7 +591,7 @@ pub(super) async fn serve_get(
         }
         _ => {}
     }
-    let info = conn_info(conn);
+    let (info, ask) = path_for_data(inner, conn, &row).await;
     if inner.config().direct_only && info.as_ref().is_some_and(|c| c.kind == ConnKind::Relay) {
         return reply_err(
             &mut send,
@@ -532,6 +600,23 @@ pub(super) async fn serve_get(
         )
         .await;
     }
+    if let Some(relay) = &info
+        && ask
+    {
+        let mut relay = relay.clone();
+        relay.same_network = inner.peer_on_same_network(peer);
+        inner.set_note(id, None);
+        inner.set_relay_question(id, Some(relay));
+        // The receiver keeps trying, so a direct connection made meanwhile
+        // starts the transfer without an answer.
+        return reply_err(
+            &mut send,
+            ErrorCode::DirectOnly,
+            "No direct connection; the sending device is asking whether to use a relay",
+        )
+        .await;
+    }
+    inner.set_relay_question(id, None);
 
     let files = inner.db.files(id).unwrap_or_default();
     let Some(f) = files.iter().find(|f| f.idx == file).cloned() else {

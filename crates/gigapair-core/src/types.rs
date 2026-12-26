@@ -157,6 +157,15 @@ pub struct Contact {
     pub added_at: i64,
 }
 
+/// How fast a transfer went. Waits and pauses don't count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferStats {
+    pub avg_bps: u64,
+    pub peak_bps: u64,
+    /// Time spent moving data.
+    pub active_ms: u64,
+}
+
 /// Everything a client needs to show one transfer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransferInfo {
@@ -174,7 +183,20 @@ pub struct TransferInfo {
     pub file_count: u64,
     pub speed_bps: u64,
     pub eta_secs: Option<u64>,
+    /// Average and peak speed so far. `None` before any data moved, and
+    /// for transfers from before this was measured.
+    #[serde(default)]
+    pub stats: Option<TransferStats>,
+    /// Bytes per second over the last minute, one value per second, oldest
+    /// first. Empty once finished.
+    #[serde(default)]
+    pub speed_samples: Vec<u64>,
     pub conn: Option<ConnInfo>,
+    /// Sender: no direct connection could be made, and the transfer waits
+    /// for the user to allow this relay (`Request::Relay`). It still starts
+    /// on its own if a direct connection appears.
+    #[serde(default)]
+    pub relay_question: Option<ConnInfo>,
     pub error: Option<String>,
     /// Short note about what the transfer is waiting for.
     pub note: Option<String>,

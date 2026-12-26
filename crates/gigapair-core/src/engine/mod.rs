@@ -10,6 +10,7 @@
 //! (RF-05).
 
 mod api;
+mod meter;
 mod net;
 mod pace;
 mod pair;
@@ -34,6 +35,7 @@ use crate::types::{
     ConnInfo, Contact, Direction, PendingPair, TransferInfo, TransferStatus, now_secs,
 };
 
+pub use meter::MeterTotals;
 pub use net::NetError;
 
 /// How the engine reaches the network.
@@ -94,6 +96,13 @@ pub(crate) struct Inner {
     pub active_tx: watch::Sender<bool>,
     pub keeping_awake: AtomicBool,
     pub task_gen: AtomicU64,
+    /// Tests: report every connection as relayed.
+    pub pretend_relay: AtomicBool,
+    /// The settings the service started with.
+    pub started_with: Config,
+    /// Peers whose connection just closed: checked right away, rather than
+    /// shown online until the next round of pings.
+    pub closed_tx: tokio::sync::mpsc::UnboundedSender<EndpointId>,
 }
 
 /// In-memory state of a transfer: progress, speed and its running task.
@@ -105,8 +114,12 @@ pub(crate) struct Live {
     pub serving: Option<(u64, CancellationToken)>,
     pub done_bytes: Option<u64>,
     pub speed: Speed,
+    /// Speed totals and graph; `None` until data first moves.
+    pub meter: Option<meter::Meter>,
     pub conn: Option<ConnInfo>,
     pub note: Option<String>,
+    /// See `TransferInfo::relay_question`.
+    pub relay_question: Option<ConnInfo>,
     /// Root hash of the file being received, between attempts.
     pub root: Option<recv::RootHash>,
     pub wake: Arc<Notify>,
@@ -180,7 +193,11 @@ impl Engine {
         let (active_tx, _) = watch::channel(false);
         let slots = opts.config.max_parallel_downloads.max(1);
 
+        let (closed_tx, closed_rx) = tokio::sync::mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
+            pretend_relay: AtomicBool::new(false),
+            started_with: opts.config.clone(),
+            closed_tx,
             endpoint,
             db,
             dirs: opts.dirs,
@@ -201,7 +218,8 @@ impl Engine {
         });
 
         tokio::spawn(net::accept_loop(inner.clone()));
-        tokio::spawn(net::ping_loop(inner.clone()));
+        tokio::spawn(net::ping_loop(inner.clone(), closed_rx));
+        tokio::spawn(sample_loop(inner.clone()));
         inner.resume_all();
         inner.update_active();
         tracing::info!(node = %inner.endpoint.id(), "engine started");
@@ -225,6 +243,13 @@ impl Engine {
     /// True while any transfer is moving or verifying data.
     pub fn watch_active(&self) -> watch::Receiver<bool> {
         self.inner.active_tx.subscribe()
+    }
+
+    /// Tests only: from now on every connection counts as relayed (or not),
+    /// to check what happens without a real relay.
+    #[doc(hidden)]
+    pub fn pretend_relay(&self, on: bool) {
+        self.inner.pretend_relay.store(on, Ordering::Relaxed);
     }
 
     /// Records whether the service is holding the keep-awake guard.
@@ -346,7 +371,15 @@ impl Inner {
         } else {
             0
         };
-        let eta = (speed > 0 && row.total_size > done).then(|| (row.total_size - done) / speed);
+        let meter = l.and_then(|l| l.meter.as_ref());
+        let eta_rate = if row.status == TransferStatus::Transferring {
+            meter.and_then(|m| m.eta_rate()).unwrap_or(speed)
+        } else {
+            speed
+        };
+        let eta =
+            (eta_rate > 0 && row.total_size > done).then(|| (row.total_size - done) / eta_rate);
+        let totals = meter.map_or(row.meter, |m| m.totals(Instant::now()));
         TransferInfo {
             id: row.id.clone(),
             direction: row.direction,
@@ -363,7 +396,16 @@ impl Inner {
             file_count: row.file_count,
             speed_bps: speed,
             eta_secs: eta,
+            stats: totals.stats(),
+            speed_samples: if row.status.is_terminal() {
+                Vec::new()
+            } else {
+                meter.map(|m| m.samples()).unwrap_or_default()
+            },
             conn: l.and_then(|l| l.conn.clone()).or_else(|| row.conn.clone()),
+            relay_question: l
+                .and_then(|l| l.relay_question.clone())
+                .filter(|_| !row.status.is_terminal() && row.status != TransferStatus::Paused),
             error: row.error.clone(),
             note: if row.status.is_terminal() {
                 None
@@ -417,7 +459,8 @@ impl Inner {
             }
             Err(e) => tracing::error!("could not save status of {id}: {e}"),
         }
-        if status.is_terminal() || status != TransferStatus::Transferring {
+        self.run_meter(id, status);
+        if status != TransferStatus::Transferring {
             let mut live = self.live();
             if let Some(l) = live.get_mut(id) {
                 l.speed.reset();
@@ -425,6 +468,38 @@ impl Inner {
         }
         self.update_active();
         self.emit_transfer(id);
+    }
+
+    /// Starts or stops measuring speed as the transfer changes status.
+    fn run_meter(&self, id: &str, status: TransferStatus) {
+        let now = Instant::now();
+        if status == TransferStatus::Transferring {
+            let known = self.live().get(id).is_some_and(|l| l.meter.is_some());
+            let saved = if known {
+                None
+            } else {
+                self.db.transfer(id).ok().flatten().map(|r| r.meter)
+            };
+            let mut live = self.live();
+            let l = live.entry(id.to_owned()).or_default();
+            let done = l.done_bytes;
+            l.meter
+                .get_or_insert_with(|| meter::Meter::restore(saved.unwrap_or_default()))
+                .start(done, now);
+            return;
+        }
+        let totals = {
+            let mut live = self.live();
+            let Some(m) = live.get_mut(id).and_then(|l| l.meter.as_mut()) else {
+                return;
+            };
+            m.stop(
+                status.is_terminal() || status == TransferStatus::Paused,
+                now,
+            );
+            m.totals(now)
+        };
+        let _ = self.db.set_meter(id, totals);
     }
 
     pub fn fail(&self, id: &str, message: &str) {
@@ -451,6 +526,25 @@ impl Inner {
                 return;
             }
             l.note = note;
+        }
+        self.emit_transfer(id);
+    }
+
+    /// Asks (or stops asking) the user whether to use a relay.
+    pub fn set_relay_question(&self, id: &str, question: Option<ConnInfo>) {
+        {
+            let mut live = self.live();
+            let l = live.entry(id.to_owned()).or_default();
+            if l.relay_question == question {
+                return;
+            }
+            if question.is_some() {
+                tracing::info!(
+                    transfer = id,
+                    "no direct connection; asking about the relay"
+                );
+            }
+            l.relay_question = question;
         }
         self.emit_transfer(id);
     }
@@ -510,11 +604,14 @@ impl Inner {
     /// Updates live progress; emits at most 4 times per second and
     /// persists every 2 seconds.
     pub fn progress(&self, id: &str, done: u64) {
-        let (emit, persist) = {
+        let (emit, persist, totals) = {
             let mut live = self.live();
             let l = live.entry(id.to_owned()).or_default();
             l.done_bytes = Some(done);
             l.speed.record(done);
+            if let Some(m) = l.meter.as_mut() {
+                m.record(done);
+            }
             let now = Instant::now();
             let emit = l
                 .last_emit
@@ -528,10 +625,13 @@ impl Inner {
             if persist {
                 l.last_persist = Some(now);
             }
-            (emit, persist)
+            (emit, persist, l.meter.as_ref().map(|m| m.totals(now)))
         };
         if persist {
             let _ = self.db.set_done_bytes(id, done);
+            if let Some(t) = totals {
+                let _ = self.db.set_meter(id, t);
+            }
         }
         if emit {
             self.emit_transfer(id);
@@ -660,6 +760,33 @@ impl Inner {
         let mut list: Vec<_> = map.values().map(|e| e.info.clone()).collect();
         list.sort_by_key(|p| p.expires_at);
         list
+    }
+}
+
+/// Samples the speed of every running transfer once a second, and tells
+/// clients even if no data arrives, so a stalled transfer shows as such.
+async fn sample_loop(inner: Arc<Inner>) {
+    let mut every = tokio::time::interval(Duration::from_secs(1));
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = inner.shutdown.cancelled() => return,
+            _ = every.tick() => {}
+        }
+        let now = Instant::now();
+        let running: Vec<String> = inner
+            .live()
+            .iter_mut()
+            .filter_map(|(id, l)| {
+                let m = l.meter.as_mut().filter(|m| m.is_running())?;
+                m.tick(now);
+                l.last_emit = Some(now);
+                Some(id.clone())
+            })
+            .collect();
+        for id in running {
+            inner.emit_transfer(&id);
+        }
     }
 }
 

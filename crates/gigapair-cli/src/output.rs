@@ -1,6 +1,6 @@
 //! Tables, progress lines and the terminal QR code.
 
-use gigapair_core::api::same_network_hint;
+use gigapair_core::api::relay_in_use;
 use gigapair_core::types::{
     ConnKind, Contact, Direction, TransferDetails, TransferInfo, TransferStatus, format_bytes,
     format_duration, short_id,
@@ -69,15 +69,24 @@ pub fn print_transfers(list: &[TransferInfo]) {
         if let Some(eta) = t.eta_secs {
             line.push_str(&format!("  ETA {}", format_duration(eta)));
         }
+        if let Some(st) = &t.stats {
+            line.push_str(&format!("  {}", s::speeds(st)));
+        }
         if !conn.is_empty() {
             line.push_str(&format!("  [{conn}]"));
         }
         println!("{line}");
         if let Some(c) = &t.conn
             && c.kind == ConnKind::Relay
-            && c.same_network
+            && t.relay_question.is_none()
+            && !t.status.is_terminal()
         {
-            println!("          {}", same_network_hint(&t.peer_name));
+            println!("          {}", relay_in_use(&t.peer_name, c.same_network));
+        }
+        if t.relay_question.is_some() {
+            for line in s::relay_question(t).lines() {
+                println!("          {line}");
+            }
         }
         if let Some(note) = &t.note {
             println!("          {note}");
@@ -104,6 +113,11 @@ pub fn progress_line(t: &TransferInfo) -> String {
     if let Some(eta) = t.eta_secs {
         line.push_str(&format!("  ETA {}", format_duration(eta)));
     }
+    if t.status.is_terminal()
+        && let Some(st) = &t.stats
+    {
+        line.push_str(&format!("  {}", s::speeds(st)));
+    }
     if let Some(c) = &t.conn {
         line.push_str(&format!("  [{}]", c.label()));
     }
@@ -116,6 +130,9 @@ pub fn progress_line(t: &TransferInfo) -> String {
 /// `gigapair show`: the transfer's line, where it is, and its files.
 pub fn print_details(d: &TransferDetails) {
     print_transfers(std::slice::from_ref(&d.transfer));
+    if let Some(st) = &d.transfer.stats {
+        println!("{}", s::moving_time(st));
+    }
     if d.locations.is_empty() {
         println!("{}", s::NO_LOCATIONS);
     } else {

@@ -52,7 +52,7 @@ Las prioridades usan MoSCoW: Must para v1, Should si alcanza, Could para despué
 | RF-01 | Emparejar dos equipos: la app muestra un código de emparejamiento como texto con botón "Copiar" y como QR (para copiarlo con el celular y enviarlo por WhatsApp, correo, etc.); el otro lo pega en "Agregar contacto" | Must |
 | RF-02 | Enviar archivos, varios archivos o carpetas a un contacto, con arrastrar y soltar (drag & drop) o selector de archivos | Must |
 | RF-03 | Cola de transferencias con estado por ítem: en espera, transfiriendo, pausado, verificando, completo, error | Must |
-| RF-04 | Progreso con porcentaje, velocidad, tiempo estimado (ETA) y tipo de conexión (directa o relay) | Must |
+| RF-04 | Progreso con porcentaje, velocidad (actual, promedio y máxima), tiempo estimado (ETA) y tipo de conexión (directa o relay); el historial conserva la velocidad promedio y máxima | Must |
 | RF-05 | Reanudación automática al volver la conexión, sin retransmitir los bloques ya verificados | Must |
 | RF-06 | Verificación de integridad BLAKE3 por bloque durante la transferencia y del archivo completo antes de marcarlo como completo (hash raíz calculado al recibir; relectura desde el disco opcional, o si el servicio se reinició a mitad del archivo) | Must |
 | RF-07 | Mantener el equipo despierto solo mientras haya transferencias activas, con opción de desactivarlo en ajustes | Must |
@@ -185,7 +185,7 @@ Pautas:
 
 - Tema claro y oscuro siguiendo el sistema.
 - Indicador visible "Evitando suspensión" mientras keepawake esté activo.
-- Aviso no bloqueante si la conexión es por relay (más lenta).
+- Si no hay conexión directa, el envío espera y el equipo que envía pregunta: qué es un relay, qué revisar, reintentar directo o continuar por relay (más lento). Si aparece una conexión directa, empieza solo. Se puede desactivar en Ajustes.
 - Componentes base desde gpui-component, si su estado lo permite; si no, componentes propios mínimos.
 
 ## CLI y modo servicio

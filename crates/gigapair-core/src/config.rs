@@ -78,6 +78,9 @@ pub struct Config {
     pub theme: Theme,
     /// Refuse to move data through a relay (fail rather than relay).
     pub direct_only: bool,
+    /// When no direct connection can be made, ask before sending through a
+    /// relay instead of going ahead. Decided by the sending device.
+    pub ask_before_relay: bool,
     /// Custom relay URL instead of the public n0 relays (RF-18).
     pub relay_url: Option<String>,
     /// Publish this device's relay URL (not its IP addresses) to n0's DNS
@@ -110,6 +113,7 @@ impl Default for Config {
             close_to_tray: true,
             theme: Theme::System,
             direct_only: false,
+            ask_before_relay: true,
             relay_url: None,
             discovery: true,
             upload_limit_kib: None,
@@ -160,6 +164,7 @@ pub const KEYS: &[&str] = &[
     "close_to_tray",
     "theme",
     "direct_only",
+    "ask_before_relay",
     "relay_url",
     "discovery",
     "upload_limit_kib",
@@ -233,6 +238,7 @@ impl Config {
                 .to_owned(),
             ),
             "direct_only" => Some(self.direct_only.to_string()),
+            "ask_before_relay" => Some(self.ask_before_relay.to_string()),
             "relay_url" => self.relay_url.clone(),
             "discovery" => Some(self.discovery.to_string()),
             "upload_limit_kib" => self.upload_limit_kib.map(|v| v.to_string()),
@@ -287,6 +293,7 @@ impl Config {
                 }
             }
             "direct_only" => self.direct_only = boolean(value)?,
+            "ask_before_relay" => self.ask_before_relay = boolean(value)?,
             "relay_url" => {
                 if let Some(v) = opt(value) {
                     v.parse::<iroh::RelayUrl>()
