@@ -109,7 +109,7 @@ The shell and PowerShell installers download with `curl`/`irm`, which don't mark
 - Transfer queue with progress, time left, current, average and peak speed, a graph of the last minute, pause, resume and cancel. The history keeps each transfer's average and peak speed.
 - Receiver approval by default; per-contact **auto-accept** for trusted devices and servers.
 - Free-space check before accepting a transfer.
-- Desktop notifications, tray icon and transfer history.
+- Desktop notifications, sounds (desktop app only), tray icon and transfer history.
 - Full-featured CLI and a background service for headless machines.
 - Windows 10/11, macOS (Apple Silicon and Intel) and Linux (Wayland and X11).
 
@@ -239,7 +239,7 @@ gigapair config set congestion_local bbr      # sending pace on the same network
 gigapair config set congestion_internet bbr   # the same over the internet or a relay (default cubic)
 ```
 
-Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `ask_before_relay`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
+Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `sounds`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `ask_before_relay`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
 
 **Service and logs:**
 

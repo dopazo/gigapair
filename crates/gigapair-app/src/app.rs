@@ -422,6 +422,7 @@ impl GigapairApp {
                     app.config = entries.into_iter().map(|e| (e.key, e.value)).collect();
                     let close_to_tray = app.config_bool("close_to_tray");
                     shell::set_close_to_tray(close_to_tray, cx);
+                    shell::set_sounds(app.config_bool("sounds"), cx);
                     apply_theme(&app.config_str("theme"), window, cx);
                     let relay = app.config_str("relay_url");
                     let limit = app.config_str("upload_limit_kib");
@@ -2979,6 +2980,11 @@ impl GigapairApp {
                 s::SETTINGS_NOTIFICATIONS,
                 s::SETTINGS_NOTIFICATIONS_TEXT,
                 self.config_switch("notifications", cx),
+            ),
+            setting(
+                s::SETTINGS_SOUNDS,
+                s::SETTINGS_SOUNDS_TEXT,
+                self.config_switch("sounds", cx),
             ),
             setting(
                 s::SETTINGS_START_LOGIN,

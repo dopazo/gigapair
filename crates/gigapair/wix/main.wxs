@@ -197,6 +197,22 @@
                                 Source='$(var.CargoTargetBinDir)\gpair.exe'
                                 KeyPath='yes'/>
                         </Component>
+                        <!-- Name and icon of the notifications (gigapaird's
+                             notify.rs uses this id when it is registered). -->
+                        <Component Id='Notifications' Guid='6B0E2F0C-3C0B-4B0E-9C55-0E6B8C6C7A41'>
+                            <File
+                                Id='NotificationIcon'
+                                Name='gigapair.png'
+                                DiskId='1'
+                                Source='..\..\packaging\linux\dev.gigapair.Gigapair.png'
+                                KeyPath='yes'/>
+                            <RegistryKey
+                                Root='HKLM'
+                                Key='Software\Classes\AppUserModelId\dev.gigapair.Gigapair'>
+                                <RegistryValue Name='DisplayName' Type='string' Value='Gigapair'/>
+                                <RegistryValue Name='IconUri' Type='string' Value='[#NotificationIcon]'/>
+                            </RegistryKey>
+                        </Component>
                     </Directory>
                 </Directory>
             </Directory>
@@ -247,6 +263,7 @@
             <ComponentRef Id='binary2'/>
             <ComponentRef Id='binary3'/>
             <ComponentRef Id='AppShortcut'/>
+            <ComponentRef Id='Notifications'/>
 
             <Feature
                 Id='Environment'

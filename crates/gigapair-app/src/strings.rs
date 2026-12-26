@@ -77,6 +77,7 @@ pub const SETTINGS_DEVICE: &str = "Device name";
 pub const SAVE: &str = "Save";
 pub const SETTINGS_KEEP_AWAKE: &str = "Keep the computer awake";
 pub const SETTINGS_NOTIFICATIONS: &str = "Desktop notifications";
+pub const SETTINGS_SOUNDS: &str = "Sounds";
 pub const SETTINGS_START_LOGIN: &str = "Start with the computer";
 pub const SETTINGS_DIRECT_ONLY: &str = "Direct connections only";
 pub const SETTINGS_DIRECT_ONLY_NOTE: &str = "Never sends files through a relay; waits instead";
@@ -146,6 +147,7 @@ pub const TAB_ABOUT: &str = "About";
 pub const SETTINGS_DEVICE_TEXT: &str = "What your contacts see";
 pub const SETTINGS_KEEP_AWAKE_TEXT: &str = "Only while something is transferring";
 pub const SETTINGS_NOTIFICATIONS_TEXT: &str = "Requests, and finished or failed transfers";
+pub const SETTINGS_SOUNDS_TEXT: &str = "For the same events, while the app is open or in the tray";
 pub const SETTINGS_START_LOGIN_TEXT: &str =
     "The background service starts at login, so transfers resume and contacts can reach you";
 pub const SETTINGS_CLOSE_TO_TRAY_TEXT: &str = "When the window is closed. Quit from the tray icon.";

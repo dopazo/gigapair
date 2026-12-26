@@ -2479,6 +2479,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tray-icon",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2536,6 +2537,7 @@ dependencies = [
  "notify-rust",
  "tokio",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

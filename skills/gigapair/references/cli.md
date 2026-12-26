@@ -143,6 +143,7 @@ Pick the polling interval from the ETA; a large transfer needs no checks every f
 | `download_dir` | absolute path | `Downloads/Gigapair` | Created if missing |
 | `keep_awake` | on/off | on | Keep the computer awake while transfers run |
 | `notifications` | on/off | on | Desktop notifications |
+| `sounds` | on/off | on | Desktop app only (open or in the tray): finished or failed transfers and requests |
 | `close_to_tray` | on/off | on | Desktop app only |
 | `theme` | `system`, `light`, `dark` | `system` | Desktop app only |
 | `direct_only` | on/off | off | File data never goes through a relay; such transfers wait or fail instead |
