@@ -90,13 +90,49 @@ fn show(summary: &str, body: &str) {
     let body = body.to_owned();
     // Some backends block (D-Bus round trip); keep them off the runtime.
     std::thread::spawn(move || {
-        let result = notify_rust::Notification::new()
+        let mut notification = notify_rust::Notification::new();
+        notification
             .appname("Gigapair")
             .summary(&summary)
-            .body(&body)
-            .show();
+            .body(&body);
+        #[cfg(windows)]
+        if registered() {
+            notification.app_id(APP_ID);
+        }
+        let result = notification.show();
         if let Err(e) = result {
             tracing::debug!("notification not shown: {e}");
         }
     });
+}
+
+/// The name notifications appear under on Windows. The MSI registers it
+/// (`wix/main.wxs`).
+#[cfg(windows)]
+const APP_ID: &str = "dev.gigapair.Gigapair";
+
+/// Whether the MSI registered [`APP_ID`]. Windows silently drops the
+/// notifications of an unknown id, so without it (the PowerShell installer, a
+/// development build) they keep appearing as Windows PowerShell's.
+#[cfg(windows)]
+fn registered() -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let key = wide(&format!("Software\\Classes\\AppUserModelId\\{APP_ID}"));
+    let value = wide("DisplayName");
+    // SAFETY: both strings are NUL-terminated and outlive the call; the null
+    // output pointers ask only whether the value exists.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    rc == ERROR_SUCCESS
 }

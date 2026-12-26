@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 use crate::app::GigapairApp;
 use crate::backend::{Backend, BackendMsg};
 use crate::single::Primary;
+use crate::sounds::{Player, Sound};
 use crate::strings as s;
 use crate::tray::{Tray, TrayAction, TrayView, summarize};
 
@@ -29,6 +30,9 @@ pub struct Shell {
     last_disconnect: Option<String>,
     /// The `close_to_tray` setting; on until the service says otherwise.
     close_to_tray: bool,
+    /// The `sounds` setting; `None` (silent) until the service answers.
+    sounds: Option<bool>,
+    player: Player,
     tray: Option<Tray>,
     shown: Option<TrayView>,
     window: Option<(AnyWindowHandle, WeakEntity<GigapairApp>)>,
@@ -70,6 +74,8 @@ pub fn start(dirs: AppDirs, single: Primary, background: bool, cx: &mut App) {
         connected: false,
         last_disconnect: None,
         close_to_tray: true,
+        sounds: None,
+        player: Player::default(),
         tray,
         shown: None,
         window: None,
@@ -178,6 +184,11 @@ pub fn set_close_to_tray(on: bool, cx: &mut App) {
     }
 }
 
+/// The `sounds` setting was read or changed.
+pub fn set_sounds(on: bool, cx: &mut App) {
+    cx.global_mut::<Shell>().sounds = Some(on);
+}
+
 fn on_backend(msg: BackendMsg, cx: &mut App) {
     let shell = cx.global_mut::<Shell>();
     match &msg {
@@ -203,6 +214,15 @@ fn on_backend(msg: BackendMsg, cx: &mut App) {
                 tracing::info!("this device's data is being deleted; quitting");
                 cx.quit();
                 return;
+            }
+            let before = match &**ev {
+                Event::Transfer(t) => shell.transfers.get(&t.id),
+                _ => None,
+            };
+            if shell.sounds == Some(true)
+                && let Some(sound) = Sound::for_event(ev, before)
+            {
+                shell.player.play(sound);
             }
             if let Event::Transfer(t) | Event::IncomingRequest(t) = &**ev {
                 if t.status.is_terminal() {
@@ -231,13 +251,11 @@ fn forward(msg: BackendMsg, cx: &mut App) {
     });
 }
 
-/// After (re)connecting: unfinished transfers and the close setting.
+/// After (re)connecting: unfinished transfers and the app's own settings.
 fn load_state(cx: &mut App) {
     let backend = cx.global::<Shell>().backend.clone();
     let transfers = backend.call(Request::Transfers);
-    let config = backend.call(Request::ConfigGet {
-        key: Some("close_to_tray".into()),
-    });
+    let config = backend.call(Request::ConfigGet { key: None });
     cx.spawn(async move |cx| {
         if let Ok(Ok(Response::Transfers(list))) = transfers.await {
             cx.update(|cx| {
@@ -247,12 +265,17 @@ fn load_state(cx: &mut App) {
             });
         }
         if let Ok(Ok(Response::Config(entries))) = config.await {
-            let on = entries
-                .iter()
-                .find(|e| e.key == "close_to_tray")
-                .and_then(|e| e.value.as_deref())
-                .is_none_or(|v| v == "true");
-            cx.update(|cx| set_close_to_tray(on, cx));
+            let on = |key: &str| {
+                entries
+                    .iter()
+                    .find(|e| e.key == key)
+                    .and_then(|e| e.value.as_deref())
+                    .is_none_or(|v| v == "true")
+            };
+            cx.update(|cx| {
+                set_close_to_tray(on("close_to_tray"), cx);
+                set_sounds(on("sounds"), cx);
+            });
         }
     })
     .detach();

@@ -13,6 +13,7 @@ mod icon;
 mod qr;
 mod shell;
 mod single;
+mod sounds;
 mod strings;
 mod style;
 mod tray;

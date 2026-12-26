@@ -75,6 +75,8 @@ pub struct Config {
     pub keep_awake: bool,
     /// Desktop notifications for requests and finished transfers (RF-13).
     pub notifications: bool,
+    /// Sounds for the same events. Only the desktop app plays them.
+    pub sounds: bool,
     /// Closing the app window keeps the app running in the system tray
     /// (RF-14). Only the desktop app reads it.
     pub close_to_tray: bool,
@@ -116,6 +118,7 @@ impl Default for Config {
             download_dir: None,
             keep_awake: true,
             notifications: true,
+            sounds: true,
             close_to_tray: true,
             theme: Theme::System,
             direct_only: false,
@@ -170,6 +173,7 @@ pub const KEYS: &[&str] = &[
     "download_dir",
     "keep_awake",
     "notifications",
+    "sounds",
     "close_to_tray",
     "theme",
     "direct_only",
@@ -257,6 +261,7 @@ impl Config {
             "download_dir" => self.download_dir.as_ref().map(|p| p.display().to_string()),
             "keep_awake" => Some(self.keep_awake.to_string()),
             "notifications" => Some(self.notifications.to_string()),
+            "sounds" => Some(self.sounds.to_string()),
             "close_to_tray" => Some(self.close_to_tray.to_string()),
             "theme" => Some(
                 match self.theme {
@@ -312,6 +317,7 @@ impl Config {
             "download_dir" => self.download_dir = opt(value).map(PathBuf::from),
             "keep_awake" => self.keep_awake = boolean(value)?,
             "notifications" => self.notifications = boolean(value)?,
+            "sounds" => self.sounds = boolean(value)?,
             "close_to_tray" => self.close_to_tray = boolean(value)?,
             "theme" => {
                 self.theme = match value.to_ascii_lowercase().as_str() {
@@ -458,6 +464,9 @@ auto_accept = true
         assert!(c.set("theme", "blue").is_err());
         c.set("direct_only", "on").unwrap();
         c.set("upload_limit_kib", "2048").unwrap();
+        assert!(c.sounds, "on by default");
+        c.set("sounds", "off").unwrap();
+        assert!(!c.sounds);
         let get = |c: &Config, key| c.get(key).unwrap().unwrap();
         assert_eq!(get(&c, "congestion_local"), "cubic");
         assert_eq!(get(&c, "congestion_internet"), "cubic");

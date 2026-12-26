@@ -17,5 +17,9 @@ tracing = "0.1"
 keepawake = "0.6"
 notify-rust = "4.19"
 
+# Whether the installer registered the notifications' name.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
+
 [lints]
 workspace = true
