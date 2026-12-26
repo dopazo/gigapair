@@ -308,6 +308,47 @@ async fn bbr_congestion_control_transfers_intact() {
     b.shutdown().await;
 }
 
+/// By default a file is checked as it arrives; `verify_on_disk` also reads
+/// it back, which shows as "Verifying".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_are_read_back_only_when_asked() {
+    for on_disk in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = start(&tmp.path().join("a"), |_| {}).await;
+        let b = start(&tmp.path().join("b"), |c| c.verify_on_disk = on_disk).await;
+        pair(&a, &b, "bob", "alice").await;
+        b.handle(Request::ContactTrust {
+            contact: "alice".into(),
+            auto_accept: true,
+        })
+        .await;
+        let mut events = b.subscribe();
+
+        let file = tmp.path().join("src/clip.bin");
+        let data = write_file(&file, 9 * 1024 * 1024 + 123, 5);
+        a.send_files("bob", vec![file]).await.unwrap();
+        let read_back = tokio::time::timeout(TIMEOUT, async {
+            let mut seen = false;
+            loop {
+                if let Event::Transfer(t) = events.recv().await.unwrap() {
+                    seen |= t.status == TransferStatus::Verifying;
+                    if t.status == TransferStatus::Completed {
+                        return seen;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(read_back, on_disk);
+        let got = std::fs::read(tmp.path().join("b/downloads/clip.bin")).unwrap();
+        assert!(got == data, "file must be identical");
+
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn auto_accept_never_overwrites() {
     let tmp = tempfile::tempdir().unwrap();

@@ -102,7 +102,7 @@ The shell and PowerShell installers download with `curl`/`irm`, which don't mark
 - Send single files, multiple files or whole folders to a paired contact, by drag and drop or file picker.
 - One-time pairing with a code shown as text and as a QR, confirmed with a 4-word fingerprint on both sides.
 - End-to-end encryption with QUIC / TLS 1.3. Each device is identified by an Ed25519 public key.
-- BLAKE3 verification of every block as it arrives, and of the whole file at the end. A file is never marked complete unless its root hash matches.
+- BLAKE3 verification of every block as it arrives, and of the whole file by the time the last one lands. A file is never marked complete unless its root hash matches.
 - Automatic resume after network drops, app restarts and reboots.
 - Works behind NAT and CGNAT: direct connection with hole punching, encrypted relay as a fallback.
 - Always shows whether a transfer is **direct** or **via relay**, and which relay is used.
@@ -227,10 +227,11 @@ gigapair config set upload_limit_kib 20000    # about 20 MB/s; 0 is unlimited
 gigapair config set direct_only true          # file data never goes through a relay (setup still does)
 gigapair config set relay_url https://relay.example.com
 gigapair config set relay_url ""              # back to the public relays
+gigapair config set verify_on_disk true        # read each received file back from disk before finishing it
 gigapair config set congestion bbr            # experimental, may help on Wi-Fi; restart the service to apply
 ```
 
-Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion` (`cubic` or `bbr`), `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
+Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
 
 **Service and logs:**
 

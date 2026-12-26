@@ -97,6 +97,47 @@ const NOQ_COMPACT_THRESHOLD: u32 = 2048;
 const MIN_STREAM_PAYLOAD: u32 = 1100;
 const _: () = assert!(STREAM_WINDOW / MIN_STREAM_PAYLOAD < NOQ_COMPACT_THRESHOLD);
 
+/// Connection-wide receive window.
+const CONN_WINDOW: u32 = 4 * STREAM_WINDOW;
+/// The same on a local network. Less data in flight stays in the CPU cache,
+/// which made transfers over 10% faster on loopback; over longer round
+/// trips it would cap the speed instead (1 MiB at 40 ms: 25 MB/s).
+const LAN_CONN_WINDOW: u32 = 1024 * 1024;
+/// Round trip that counts as a local network when a stream starts.
+const LAN_RTT: Duration = Duration::from_millis(3);
+/// Round trip past which the small window would hold the stream back. Above
+/// `LAN_RTT` because the transfer's own queueing adds to it.
+const LAN_RTT_MAX: Duration = Duration::from_millis(5);
+
+/// Picks the receive window of a connection for one file stream.
+pub(super) struct ReceiveWindow {
+    small: bool,
+}
+
+impl ReceiveWindow {
+    pub(super) fn start(conn: &Connection) -> Self {
+        let small = selected_rtt(conn).is_some_and(|rtt| rtt <= LAN_RTT);
+        let window = if small { LAN_CONN_WINDOW } else { CONN_WINDOW };
+        conn.set_receive_window(VarInt::from_u32(window));
+        Self { small }
+    }
+
+    /// Goes back to the full window, for the rest of the stream, if the
+    /// round trip grew (e.g. the path moved to a relay).
+    pub(super) fn adjust(&mut self, conn: &Connection) {
+        if self.small && selected_rtt(conn).is_none_or(|rtt| rtt > LAN_RTT_MAX) {
+            self.small = false;
+            conn.set_receive_window(VarInt::from_u32(CONN_WINDOW));
+        }
+    }
+}
+
+fn selected_rtt(conn: &Connection) -> Option<Duration> {
+    let paths = conn.paths();
+    let path = paths.iter().find(|p| p.is_selected())?;
+    Some(path.stats().rtt)
+}
+
 fn transport_config(congestion: Congestion) -> QuicTransportConfig {
     // The congestion controller only paces what this side sends, so each
     // device's setting governs its own uploads.
@@ -106,7 +147,7 @@ fn transport_config(congestion: Congestion) -> QuicTransportConfig {
     };
     QuicTransportConfig::builder()
         .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
-        .receive_window(VarInt::from_u32(4 * STREAM_WINDOW))
+        .receive_window(VarInt::from_u32(CONN_WINDOW))
         .send_window(2 * u64::from(STREAM_WINDOW))
         .congestion_controller_factory(controller)
         .build()

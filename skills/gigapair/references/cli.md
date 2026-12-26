@@ -112,7 +112,7 @@ Running:         yes
 | Queued | Accepted, waiting for a free download slot (`max_parallel_downloads`) | `status` |
 | Transferring | Data is moving | `status` |
 | Paused | Paused on this device; `resume` continues. A pause from the other device shows as the note `Paused by <name>` | `status` |
-| Verifying | Final hash check | `status` |
+| Verifying | Reading the file back from disk to check its hash. Only with `verify_on_disk` on, or if the receiver's service restarted during that file | `status` |
 | Completed | Every file matched its BLAKE3 hash and is in place | `history` |
 | Rejected / Cancelled / Failed | Ended without completing; the error line says why | `history` |
 ## Patterns for agents
@@ -148,6 +148,7 @@ Pick the polling interval from the ETA; a large transfer needs no checks every f
 | `discovery` | on/off | on | Publish this device's relay URL (not its IP) so contacts find it after a network change. Restart to apply |
 | `upload_limit_kib` | KiB/s, `0` for none | none | `20000` ≈ 20 MB/s |
 | `congestion` | `cubic`, `bbr` | `cubic` | Experimental: how this device paces what it sends. `bbr` may help on Wi-Fi or lossy links; compare both. Restart to apply |
+| `verify_on_disk` | on/off | off | Receiver: read each finished file back from disk and hash it again. Every byte is already checked on arrival; this also catches disk write errors, at the cost of one more full read |
 | `max_parallel_downloads` | 1–8 | 1 | Incoming transfers downloading at once. Lowering it needs a restart |
 | `key_storage` | `auto`, `keyring`, `file` | `auto` | Where the node key lives. Restart to apply |
 

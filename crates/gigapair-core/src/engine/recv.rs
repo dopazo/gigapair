@@ -6,6 +6,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::TrySendError;
 use std::time::{Duration, Instant};
 
 use iroh::EndpointId;
@@ -13,7 +14,7 @@ use iroh::endpoint::Connection;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::net::{NetError, StreamStats, conn_info};
+use super::net::{NetError, ReceiveWindow, StreamStats, conn_info};
 use super::{Backoff, EngineError, EngineResult, Inner, wait};
 use crate::api::Event;
 use crate::db::{Db, DirRow, FileRow, TransferRow};
@@ -35,6 +36,44 @@ const DIRECT_WAIT: Duration = Duration::from_secs(15);
 const MAX_INTEGRITY_FAILURES: u32 = 3;
 /// Give up on a stream that delivers nothing for this long.
 const BLOCK_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Root hash of a file, computed as its verified blocks arrive so the
+/// finished file needn't be read again. Kept in memory between attempts: a
+/// network drop continues it, a service restart loses it (and the file is
+/// then read back from disk at the end).
+pub(crate) struct RootHash {
+    file: u32,
+    /// Blocks hashed so far, always from the start of the file.
+    blocks: u64,
+    hasher: blake3::Hasher,
+}
+
+impl RootHash {
+    /// The hash to continue from block `start` of `file`: `saved` if it
+    /// covers exactly the blocks before it, a new one at the start of the
+    /// file, or none when earlier blocks were never hashed.
+    fn resume(saved: Option<Self>, file: u32, start: u64) -> Option<Self> {
+        saved
+            .filter(|h| h.file == file && h.blocks == start)
+            .or_else(|| {
+                (start == 0).then(|| Self {
+                    file,
+                    blocks: 0,
+                    hasher: blake3::Hasher::new(),
+                })
+            })
+    }
+
+    fn update(&mut self, block: &[u8]) {
+        self.hasher.update_rayon(block);
+        self.blocks += 1;
+    }
+
+    /// The root hash, if every block of `file` went through.
+    fn finish(self, file: u32, size: u64) -> Option<blake3::Hash> {
+        (self.file == file && self.blocks == block_count(size)).then(|| self.hasher.finalize())
+    }
+}
 
 pub(super) fn owns(inner: &Inner, peer: &str, id: &str) -> bool {
     matches!(inner.db.transfer(id), Ok(Some(r)) if r.direction == Direction::Receive && r.peer == peer)
@@ -758,6 +797,7 @@ async fn fetch_data(
         tokio::task::spawn_blocking(move || write_blocks(&inner, ctx, rx))
     };
 
+    let mut window = ReceiveWindow::start(conn);
     let stats = StreamStats::start(conn);
     let mut received = 0u64;
     let mut read_result: Result<(), DlError> = Ok(());
@@ -772,6 +812,7 @@ async fn fetch_data(
             break;
         }
         received += buf.len() as u64;
+        window.adjust(conn);
         if tx.send((b, buf)).await.is_err() {
             break; // The writer stopped; its error explains why.
         }
@@ -801,8 +842,9 @@ struct WriteCtx {
     hashes: Vec<u8>,
 }
 
-/// Verifies each block against the list and writes it at its offset,
-/// checkpointing (fsync + SQLite) about once a second.
+/// Verifies each block against the list and writes it at its offset. About
+/// once a second a second thread checkpoints (fsync, then SQLite), so a slow
+/// disk flush doesn't hold up the network.
 fn write_blocks(
     inner: &Inner,
     ctx: WriteCtx,
@@ -817,51 +859,87 @@ fn write_blocks(
         .truncate(false)
         .open(for_io(&ctx.part))
         .map_err(io_fatal)?;
+    let saved = inner.live().entry(ctx.id.clone()).or_default().root.take();
+    let mut root = RootHash::resume(saved, ctx.idx, ctx.start);
     let mut verified = ctx.start;
-    let mut last_sync = Instant::now();
-    let checkpoint = |file: &mut std::fs::File, verified: u64| -> Result<(), DlError> {
+    // Only blocks written before the fsync started may be recorded.
+    let checkpoint = |file: &std::fs::File, verified: u64| -> Result<(), DlError> {
         file.sync_data().map_err(io_fatal)?;
         inner
             .db
             .set_verified_blocks(&ctx.id, ctx.idx, verified)
             .map_err(|e| DlError::Fatal(e.to_string()))
     };
-    while let Some((b, buf)) = rx.blocking_recv() {
-        if b != verified {
-            return Err(DlError::Fatal("blocks arrived out of order".into()));
-        }
-        let i = b as usize * HASH_LEN;
-        if hash_block(&buf)[..] != ctx.hashes[i..i + HASH_LEN] {
-            checkpoint(&mut file, verified)?;
-            return Err(DlError::Integrity(format!(
-                "Block {b} of {} failed BLAKE3 verification",
-                ctx.name
-            )));
-        }
-        file.seek(SeekFrom::Start(b * BLOCK_SIZE))
-            .map_err(io_fatal)?;
-        file.write_all(&buf).map_err(io_fatal)?;
-        verified += 1;
-        inner.progress(&ctx.id, ctx.others + (verified * BLOCK_SIZE).min(ctx.size));
-        if last_sync.elapsed() >= Duration::from_secs(1) {
-            checkpoint(&mut file, verified)?;
-            last_sync = Instant::now();
-        }
+    let sync_file = file.try_clone().map_err(io_fatal)?;
+
+    let written = std::thread::scope(|scope| {
+        // No queue: while a checkpoint runs, `try_send` fails and the next
+        // block offers a newer one.
+        let (sync_tx, sync_rx) = std::sync::mpsc::sync_channel::<u64>(0);
+        let syncer = scope.spawn(move || -> Result<(), DlError> {
+            for verified in sync_rx {
+                checkpoint(&sync_file, verified)?;
+            }
+            Ok(())
+        });
+
+        let mut last_sync = Instant::now();
+        let mut write_all = || -> Result<(), DlError> {
+            while let Some((b, buf)) = rx.blocking_recv() {
+                if b != verified {
+                    return Err(DlError::Fatal("blocks arrived out of order".into()));
+                }
+                let i = b as usize * HASH_LEN;
+                if hash_block(&buf)[..] != ctx.hashes[i..i + HASH_LEN] {
+                    return Err(DlError::Integrity(format!(
+                        "Block {b} of {} failed BLAKE3 verification",
+                        ctx.name
+                    )));
+                }
+                file.seek(SeekFrom::Start(b * BLOCK_SIZE))
+                    .map_err(io_fatal)?;
+                file.write_all(&buf).map_err(io_fatal)?;
+                if let Some(root) = &mut root {
+                    root.update(&buf);
+                }
+                verified += 1;
+                inner.progress(&ctx.id, ctx.others + (verified * BLOCK_SIZE).min(ctx.size));
+                if last_sync.elapsed() >= Duration::from_secs(1) {
+                    match sync_tx.try_send(verified) {
+                        Ok(()) => last_sync = Instant::now(),
+                        Err(TrySendError::Full(_)) => {}
+                        // The checkpoint failed; its error is returned below.
+                        Err(TrySendError::Disconnected(_)) => break,
+                    }
+                }
+            }
+            Ok(())
+        };
+        let written = write_all();
+        drop(sync_tx);
+        // A failed fsync comes first: the system may report it only once.
+        syncer
+            .join()
+            .unwrap_or_else(|_| Err(DlError::Fatal("checkpoint thread crashed".into())))?;
+        Ok(written)
+    })?;
+    if !matches!(written, Err(DlError::Fatal(_))) {
+        checkpoint(&file, verified)?;
+        inner.live().entry(ctx.id.clone()).or_default().root = root;
     }
-    checkpoint(&mut file, verified)
+    written
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn verify_and_place(
+/// Reads the finished file back from disk and returns its root hash.
+async fn hash_on_disk(
     inner: &Arc<Inner>,
     id: &str,
     f: &FileRow,
     part: &Path,
-    dest: &Path,
     pos: usize,
     count: usize,
     token: &CancellationToken,
-) -> Result<(), DlError> {
+) -> Result<blake3::Hash, DlError> {
     inner.set_status(id, TransferStatus::Verifying);
     let short = f
         .rel_path
@@ -899,21 +977,46 @@ async fn verify_and_place(
         .await
     };
     watcher.abort();
-    let hashes = match result {
-        Ok(Ok(h)) => h,
-        Ok(Err(manifest::HashError::Cancelled)) => return Err(DlError::Stopped),
+    match result {
+        Ok(Ok(h)) => Ok(h.root),
+        Ok(Err(manifest::HashError::Cancelled)) => Err(DlError::Stopped),
         Ok(Err(manifest::HashError::Changed(_))) => {
             let _ = inner.db.reset_file(id, f.idx);
             let _ = std::fs::remove_file(for_io(part));
-            return Err(DlError::Integrity(format!(
+            Err(DlError::Integrity(format!(
                 "{} has the wrong size on disk",
                 f.rel_path
-            )));
+            )))
         }
-        Ok(Err(e)) => return Err(DlError::Fatal(e.to_string())),
-        Err(e) => return Err(DlError::Fatal(e.to_string())),
+        Ok(Err(e)) => Err(DlError::Fatal(e.to_string())),
+        Err(e) => Err(DlError::Fatal(e.to_string())),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn verify_and_place(
+    inner: &Arc<Inner>,
+    id: &str,
+    f: &FileRow,
+    part: &Path,
+    dest: &Path,
+    pos: usize,
+    count: usize,
+    token: &CancellationToken,
+) -> Result<(), DlError> {
+    // The hash made while receiving already covers every byte. Read the file
+    // back only if part of it arrived before a restart, or if asked to.
+    let streamed = {
+        let mut live = inner.live();
+        live.get_mut(id).and_then(|l| l.root.take())
+    }
+    .and_then(|h| h.finish(f.idx, f.size));
+    let right_size = std::fs::metadata(for_io(part)).is_ok_and(|m| m.len() == f.size);
+    let root = match streamed {
+        Some(root) if right_size && !inner.config().verify_on_disk => root,
+        _ => hash_on_disk(inner, id, f, part, pos, count, token).await?,
     };
-    if Some(hashes.root.to_hex().as_str()) != f.root_hash.as_deref() {
+    if Some(root.to_hex().as_str()) != f.root_hash.as_deref() {
         let _ = inner.db.reset_file(id, f.idx);
         let _ = std::fs::remove_file(for_io(part));
         return Err(DlError::Integrity(format!(
@@ -1082,6 +1185,29 @@ async fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_hash_continues_only_where_it_left_off() {
+        let data = vec![7u8; BLOCK_SIZE as usize + 100];
+        let (first, last) = data.split_at(BLOCK_SIZE as usize);
+        let size = data.len() as u64;
+        let half = || {
+            let mut h = RootHash::resume(None, 3, 0).unwrap();
+            h.update(first);
+            h
+        };
+        // A drop between blocks: continues and matches the whole file.
+        let mut h = RootHash::resume(Some(half()), 3, 1).unwrap();
+        h.update(last);
+        assert_eq!(h.finish(3, size), Some(blake3::hash(&data)));
+        // Incomplete, another file, or blocks it never saw: no hash.
+        assert!(half().finish(3, size).is_none());
+        assert!(RootHash::resume(Some(half()), 4, 1).is_none());
+        assert!(RootHash::resume(Some(half()), 3, 2).is_none());
+        assert!(RootHash::resume(None, 3, 1).is_none());
+        // Starting over discards what was hashed.
+        assert_eq!(RootHash::resume(Some(half()), 3, 0).unwrap().blocks, 0);
+    }
 
     #[test]
     fn split_root_cases() {

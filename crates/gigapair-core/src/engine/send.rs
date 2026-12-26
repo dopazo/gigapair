@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use iroh::EndpointId;
 use iroh::endpoint::{Connection, SendStream};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::AsyncSeekExt;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::net::{NetError, StreamStats, conn_info};
@@ -20,6 +21,8 @@ use crate::wire::{
 };
 
 const CHUNK: usize = 1024 * 1024;
+/// Chunks read from disk ahead of the network.
+const READ_AHEAD_CHUNKS: usize = 8;
 
 /// Scans `paths`, records a new outgoing transfer and starts hashing.
 pub(super) async fn create(
@@ -586,7 +589,7 @@ pub(super) async fn serve_get(
     let result = stream_file(
         inner,
         id,
-        &mut file_handle,
+        file_handle.into_std().await,
         &mut send,
         len,
         base + offset,
@@ -635,20 +638,45 @@ pub(super) async fn serve_get(
     result
 }
 
+/// Reads `len` bytes of `file` on a thread that stays a few chunks ahead, so
+/// disk and network overlap instead of taking turns. The channel closes early
+/// if the file does; dropping the receiver stops the thread.
+fn read_ahead(mut file: std::fs::File, len: u64) -> mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (tx, rx) = mpsc::channel(READ_AHEAD_CHUNKS);
+    tokio::task::spawn_blocking(move || {
+        let mut left = len;
+        while left > 0 {
+            let mut buf = vec![0u8; left.min(CHUNK as u64) as usize];
+            let read = manifest::read_full(&mut file, &mut buf);
+            let n = *read.as_ref().unwrap_or(&0);
+            if read.is_ok() && n == 0 {
+                return;
+            }
+            buf.truncate(n);
+            left -= n as u64;
+            let failed = read.is_err();
+            if tx.blocking_send(read.map(|_| buf)).is_err() || failed {
+                return;
+            }
+        }
+    });
+    rx
+}
+
 /// Streams `len` bytes of `file`; `sent` counts what was written, also when
 /// it stops early.
 #[allow(clippy::too_many_arguments)]
 async fn stream_file(
     inner: &Arc<Inner>,
     id: &str,
-    file: &mut tokio::fs::File,
+    file: std::fs::File,
     send: &mut SendStream,
     len: u64,
     start_done: u64,
     token: &CancellationToken,
     sent: &mut u64,
 ) -> Result<(), NetError> {
-    let mut buf = vec![0u8; CHUNK];
+    let mut chunks = read_ahead(file, len);
     // The upload limit is paced over a window that restarts whenever the
     // limit changes, so bytes sent before (unlimited, or at another rate)
     // never turn into a long sleep.
@@ -656,17 +684,18 @@ async fn stream_file(
     let mut window_start = Instant::now();
     let mut window_sent = 0u64;
     while *sent < len {
-        let want = ((len - *sent) as usize).min(CHUNK);
-        let n = tokio::select! {
+        let chunk = tokio::select! {
             _ = token.cancelled() => return Err(NetError::Connect("stopped".into())),
-            r = file.read(&mut buf[..want]) => r?,
+            c = chunks.recv() => c,
         };
-        if n == 0 {
+        let Some(chunk) = chunk else {
             return Err(NetError::Connect("source file ended early".into()));
-        }
+        };
+        let chunk = chunk?;
+        let n = chunk.len();
         tokio::select! {
             _ = token.cancelled() => return Err(NetError::Connect("stopped".into())),
-            r = tokio::io::AsyncWriteExt::write_all(send, &buf[..n]) => r?,
+            r = tokio::io::AsyncWriteExt::write_all(send, &chunk) => r?,
         }
         *sent += n as u64;
         inner.progress(id, start_done + *sent);

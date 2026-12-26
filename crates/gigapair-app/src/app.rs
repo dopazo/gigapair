@@ -2571,6 +2571,14 @@ impl GigapairApp {
                             })),
                     ),
             )
+            .child(switch(
+                "sw-verify-on-disk",
+                s::SETTINGS_VERIFY_ON_DISK,
+                "verify_on_disk",
+                self,
+                cx,
+            ))
+            .child(note(s::SETTINGS_VERIFY_ON_DISK_NOTE))
             .child(label(s::SETTINGS_CONGESTION))
             .child(
                 h_flex().gap(px(6.)).children(

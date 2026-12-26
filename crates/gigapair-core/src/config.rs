@@ -80,6 +80,9 @@ pub struct Config {
     pub upload_limit_kib: Option<u64>,
     /// Congestion control for what this device sends.
     pub congestion: Congestion,
+    /// Read each received file back from disk before finishing it, on top of
+    /// the checks made while it arrives.
+    pub verify_on_disk: bool,
     /// How many incoming transfers download at the same time.
     pub max_parallel_downloads: u32,
     pub key_storage: KeyStorage,
@@ -102,6 +105,7 @@ impl Default for Config {
             discovery: true,
             upload_limit_kib: None,
             congestion: Congestion::Cubic,
+            verify_on_disk: false,
             max_parallel_downloads: 1,
             key_storage: KeyStorage::Auto,
             relay_notice_shown: false,
@@ -150,6 +154,7 @@ pub const KEYS: &[&str] = &[
     "discovery",
     "upload_limit_kib",
     "congestion",
+    "verify_on_disk",
     "max_parallel_downloads",
     "key_storage",
 ];
@@ -227,6 +232,7 @@ impl Config {
                 }
                 .to_owned(),
             ),
+            "verify_on_disk" => Some(self.verify_on_disk.to_string()),
             "max_parallel_downloads" => Some(self.max_parallel_downloads.to_string()),
             "key_storage" => Some(
                 match self.key_storage {
@@ -297,6 +303,7 @@ impl Config {
                     _ => return Err(invalid("use cubic or bbr")),
                 }
             }
+            "verify_on_disk" => self.verify_on_disk = boolean(value)?,
             "max_parallel_downloads" => {
                 self.max_parallel_downloads = value
                     .parse::<u32>()
@@ -390,6 +397,9 @@ auto_accept = true
         c.set("congestion", "BBR").unwrap();
         assert_eq!(c.congestion, Congestion::Bbr);
         assert!(c.set("congestion", "reno").is_err());
+        assert_eq!(c.get("verify_on_disk").unwrap().as_deref(), Some("false"));
+        c.set("verify_on_disk", "on").unwrap();
+        assert!(c.verify_on_disk);
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
     }

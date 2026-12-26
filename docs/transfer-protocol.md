@@ -42,9 +42,16 @@ the BLAKE3 of the block list. The receiver:
 
 1. downloads the block list and checks it against the hash in the offer;
 2. checks every block against the list as it arrives, before writing it;
-3. re-hashes the finished file and compares it with the root hash
-   ("Verifying"). Only then is the file moved to its final name and marked
-   complete.
+3. computes the root hash from the verified blocks as it writes them, and
+   compares it with the one in the offer after the last block. Only then is
+   the file moved to its final name and marked complete.
+
+The running root hash lives in memory. It survives network drops and pauses,
+but not a restart of the service; a file that was partly received before a
+restart is read back from disk and hashed whole at the end ("Verifying").
+The `verify_on_disk` setting does that for every file. It is off by default:
+the only errors it adds protection against are those made between memory and
+the disk, and the operating system may answer the read from its cache.
 
 A block that fails its check is downloaded again (up to three attempts in a
 row before the transfer is marked failed).
@@ -53,7 +60,9 @@ row before the transfer is marked failed).
 
 The receiver pulls. For each file it asks for data from its first missing
 block to the end. About once a second it calls `fsync` on the partial file and
-records the number of verified blocks in SQLite (WAL, `synchronous = FULL`).
+then records the number of verified blocks in SQLite (WAL, `synchronous =
+FULL`). This runs on its own thread while later blocks keep arriving; only
+blocks written before the `fsync` started are recorded.
 
 After a network drop, a killed service or a reboot, the receiver starts from
 the checkpoint. It also re-reads the blocks already on disk past the

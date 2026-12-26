@@ -100,6 +100,8 @@ pub const SETTINGS_DISCOVERY: &str =
     "Let contacts find this device after network changes (publishes only the relay address)";
 pub const SETTINGS_RELAY: &str = "Custom relay URL (empty: public n0 relays)";
 pub const SETTINGS_LIMIT: &str = "Upload limit in KiB/s (0: unlimited)";
+pub const SETTINGS_VERIFY_ON_DISK: &str = "Read received files back from disk to check them again";
+pub const SETTINGS_VERIFY_ON_DISK_NOTE: &str = "Every block and the whole file are always checked as they arrive. This also catches errors made while writing to a failing disk, but takes longer: a 100 GB file is read once more.";
 pub const SETTINGS_CONGESTION: &str = "Sending pace (congestion control)";
 pub const CONGESTION_CUBIC: &str = "Cubic";
 pub const CONGESTION_BBR: &str = "BBR";

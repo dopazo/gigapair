@@ -54,7 +54,7 @@ Las prioridades usan MoSCoW: Must para v1, Should si alcanza, Could para despué
 | RF-03 | Cola de transferencias con estado por ítem: en espera, transfiriendo, pausado, verificando, completo, error | Must |
 | RF-04 | Progreso con porcentaje, velocidad, tiempo estimado (ETA) y tipo de conexión (directa o relay) | Must |
 | RF-05 | Reanudación automática al volver la conexión, sin retransmitir los bloques ya verificados | Must |
-| RF-06 | Verificación de integridad BLAKE3 por bloque durante la transferencia y del archivo completo al final | Must |
+| RF-06 | Verificación de integridad BLAKE3 por bloque durante la transferencia y del archivo completo antes de marcarlo como completo (hash raíz calculado al recibir; relectura desde el disco opcional, o si el servicio se reinició a mitad del archivo) | Must |
 | RF-07 | Mantener el equipo despierto solo mientras haya transferencias activas, con opción de desactivarlo en ajustes | Must |
 | RF-08 | Solo se reciben envíos de contactos emparejados y con la app o el servicio en ejecución. Por defecto cada envío requiere que el receptor lo acepte; un switch por contacto, "Aceptar automáticamente", permite recibir sin confirmación (caso equipo servidor) | Must |
 | RF-09 | Verificar espacio libre en el destino antes de aceptar y rechazar con aviso si no alcanza | Must |

@@ -106,6 +106,8 @@ pub(crate) struct Live {
     pub speed: Speed,
     pub conn: Option<ConnInfo>,
     pub note: Option<String>,
+    /// Root hash of the file being received, between attempts.
+    pub root: Option<recv::RootHash>,
     pub wake: Arc<Notify>,
     pub last_emit: Option<Instant>,
     pub last_persist: Option<Instant>,
