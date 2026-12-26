@@ -272,8 +272,26 @@
 
         <Property Id='ARPHELPLINK' Value='https://github.com/dopazo/gigapair'/>
         
+        <!-- "Open Gigapair" checkbox, ticked, on the last page: Finish opens
+             the app. Only the wizard has that page: silent and /passive
+             installs never open the app. WixShellExec runs in the wizard's
+             own process, so after a double-click the app starts as the user,
+             without the administrator rights of the install itself. -->
+        <Property Id='WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT' Value='Open Gigapair'/>
+        <Property Id='WIXUI_EXITDIALOGOPTIONALCHECKBOX' Value='1'/>
+        <Property Id='WixShellExecTarget' Value='[#exe1]'/>
+        <CustomAction
+            Id='LaunchApp'
+            BinaryKey='WixCA'
+            DllEntry='WixShellExec'
+            Execute='immediate'
+            Impersonate='yes'
+            Return='ignore'/>
+
         <UI>
             <UIRef Id='WixUI_FeatureTree'/>
+
+            <Publish Dialog='ExitDialog' Control='Finish' Event='DoAction' Value='LaunchApp'>WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
             
             <!--
               Enabling the EULA dialog in the installer is a three step process:
