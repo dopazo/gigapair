@@ -405,6 +405,30 @@ impl GigapairApp {
             .is_some_and(|v| v == "true")
     }
 
+    /// The Cubic/BBR choice for the setting `key`.
+    fn congestion_buttons(
+        &self,
+        id: &'static str,
+        key: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let current = self.config_str(key);
+        h_flex().gap(px(6.)).children(
+            [
+                (0usize, s::CONGESTION_CUBIC, "cubic"),
+                (1, s::CONGESTION_BBR, "bbr"),
+            ]
+            .map(|(i, text, value)| {
+                Button::new((id, i))
+                    .label(text)
+                    .when(current == value, |b| b.primary())
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.set_config(key, value.to_owned(), window, cx)
+                    }))
+            }),
+        )
+    }
+
     fn config_str(&self, key: &str) -> String {
         self.config
             .get(key)
@@ -2579,24 +2603,10 @@ impl GigapairApp {
                 cx,
             ))
             .child(note(s::SETTINGS_VERIFY_ON_DISK_NOTE))
-            .child(label(s::SETTINGS_CONGESTION))
-            .child(
-                h_flex().gap(px(6.)).children(
-                    [
-                        ("cc-cubic", s::CONGESTION_CUBIC, "cubic"),
-                        ("cc-bbr", s::CONGESTION_BBR, "bbr"),
-                    ]
-                    .map(|(id, text, value)| {
-                        let selected = self.config_str("congestion") == value;
-                        Button::new(id)
-                            .label(text)
-                            .when(selected, |b| b.primary())
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.set_config("congestion", value.to_owned(), window, cx)
-                            }))
-                    }),
-                ),
-            )
+            .child(label(s::SETTINGS_CONGESTION_LOCAL))
+            .child(self.congestion_buttons("cc-local", "congestion_local", cx))
+            .child(label(s::SETTINGS_CONGESTION_INTERNET))
+            .child(self.congestion_buttons("cc-internet", "congestion_internet", cx))
             .child(note(s::SETTINGS_CONGESTION_NOTE))
             .child(note(s::RESTART_NOTE))
             .child(label(s::SETTINGS_SHORTCUTS))

@@ -285,7 +285,7 @@ async fn folder_transfer_with_manual_accept() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bbr_congestion_control_transfers_intact() {
     let tmp = tempfile::tempdir().unwrap();
-    let bbr = |c: &mut Config| c.congestion = Congestion::Bbr;
+    let bbr = |c: &mut Config| c.congestion_local = Congestion::Bbr;
     let a = start(&tmp.path().join("a"), bbr).await;
     let b = start(&tmp.path().join("b"), bbr).await;
     pair(&a, &b, "bob", "alice").await;

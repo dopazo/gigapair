@@ -5,14 +5,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::{
-    Connection, ConnectionStats, ControllerFactory, FrameStats, PathEvent, QuicTransportConfig,
+    ConnectOptions, Connection, ConnectionStats, FrameStats, PathEvent, QuicTransportConfig,
     RecvStream, SendStream, VarInt, presets,
 };
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr};
 use n0_future::StreamExt;
 
+use super::pace::{Pace, PaceFactory, is_local_path};
 use super::{EngineError, EngineResult, Inner, NetworkMode, pair, recv, send};
-use crate::config::{Config, Congestion};
+use crate::config::Config;
 use crate::types::{ConnInfo, ConnKind};
 use crate::wire::{
     ALPN, ErrorCode, MAX_MESSAGE, MAX_STRANGER_MESSAGE, PROTOCOL_VERSION, PeerRequest,
@@ -138,18 +139,14 @@ fn selected_rtt(conn: &Connection) -> Option<Duration> {
     Some(path.stats().rtt)
 }
 
-fn transport_config(congestion: Congestion) -> QuicTransportConfig {
+fn transport_config(pace: Arc<Pace>) -> QuicTransportConfig {
     // The congestion controller only paces what this side sends, so each
     // device's setting governs its own uploads.
-    let controller: Arc<dyn ControllerFactory + Send + Sync> = match congestion {
-        Congestion::Cubic => Arc::new(noq_proto::congestion::CubicConfig::default()),
-        Congestion::Bbr => Arc::new(noq_proto::congestion::Bbr3Config::default()),
-    };
     QuicTransportConfig::builder()
         .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
         .receive_window(VarInt::from_u32(CONN_WINDOW))
         .send_window(2 * u64::from(STREAM_WINDOW))
-        .congestion_controller_factory(controller)
+        .congestion_controller_factory(Arc::new(PaceFactory(pace)))
         .build()
 }
 
@@ -192,7 +189,7 @@ async fn bind_on(
         }
     };
     builder
-        .transport_config(transport_config(config.congestion))
+        .transport_config(transport_config(Pace::new(config)))
         .secret_key(key)
         .alpns(vec![ALPN.to_vec()])
         .bind()
@@ -316,12 +313,32 @@ fn describe_paths(conn: &Connection) -> String {
 /// Logs every path change of a connection until it closes: when a direct
 /// path opens (hole punching worked), when the selected path switches, and
 /// when paths close. `elapsed_ms` counts from the start of the connection.
-fn watch_paths(conn: &Connection, direction: &'static str) {
+/// Also tells `pace` which kind of network the selected path is on.
+fn watch_paths(endpoint: &Endpoint, conn: &Connection, pace: Arc<Pace>, direction: &'static str) {
+    let endpoint = endpoint.clone();
     let conn = conn.clone();
     let peer = conn.remote_id().fmt_short();
     tokio::spawn(async move {
         let started = Instant::now();
+        let on_path = |remote: &TransportAddr| {
+            let ours: Vec<IpAddr> = endpoint.addr().ip_addrs().map(|a| a.ip()).collect();
+            let local = is_local_path(remote, &ours);
+            pace.set_local(local);
+            tracing::info!(
+                %peer, direction, local_network = local,
+                "congestion control: {}", pace.current().as_str()
+            );
+        };
+        // Subscribe first, so a change in between isn't missed.
         let mut events = conn.path_events();
+        let selected = conn
+            .paths()
+            .iter()
+            .find(|p| p.is_selected())
+            .map(|p| p.remote_addr().clone());
+        if let Some(remote) = selected {
+            on_path(&remote);
+        }
         while let Some(event) = events.next().await {
             let elapsed_ms = started.elapsed().as_millis() as u64;
             match event {
@@ -337,10 +354,13 @@ fn watch_paths(conn: &Connection, direction: &'static str) {
                     remote_addr,
                     local_addr,
                     ..
-                } => tracing::info!(
-                    %peer, direction, elapsed_ms, local = ?local_addr,
-                    "path selected: {}", describe_addr(&remote_addr)
-                ),
+                } => {
+                    tracing::info!(
+                        %peer, direction, elapsed_ms, local = ?local_addr,
+                        "path selected: {}", describe_addr(&remote_addr)
+                    );
+                    on_path(&remote_addr);
+                }
                 PathEvent::Closed { remote_addr, .. } => tracing::info!(
                     %peer, direction, elapsed_ms,
                     "path closed: {}", describe_addr(&remote_addr)
@@ -515,13 +535,23 @@ impl Inner {
         let peer = addr.id;
         let candidates = describe_addrs(addr.addrs.iter());
         tracing::info!(peer = %peer.fmt_short(), %candidates, "connecting");
+        let pace = Pace::new(&self.config());
         let started = Instant::now();
         let mut attempt = AttemptGuard {
             peer: peer.fmt_short().to_string(),
             started,
             done: false,
         };
-        let result = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(addr, ALPN)).await;
+        let result = tokio::time::timeout(CONNECT_TIMEOUT, async {
+            let opts = ConnectOptions::new().with_transport_config(transport_config(pace.clone()));
+            self.endpoint
+                .connect_with_opts(addr, ALPN, opts)
+                .await
+                .map_err(|e| e.to_string())?
+                .await
+                .map_err(|e| e.to_string())
+        })
+        .await;
         attempt.done = true;
         let conn = match result {
             Ok(Ok(conn)) => conn,
@@ -550,7 +580,7 @@ impl Inner {
             paths = %describe_paths(&conn),
             "connected"
         );
-        watch_paths(&conn, "outgoing");
+        watch_paths(&self.endpoint, &conn, pace, "outgoing");
         self.conns.lock().await.insert(peer, conn.clone());
         Ok(conn)
     }
@@ -674,7 +704,13 @@ pub(super) async fn accept_loop(inner: Arc<Inner>) {
         let Some(incoming) = incoming else { return };
         let inner = inner.clone();
         tokio::spawn(async move {
-            let accepting = match incoming.accept() {
+            let pace = Pace::new(&inner.config());
+            let config = inner
+                .endpoint
+                .create_server_config_builder(vec![ALPN.to_vec()])
+                .set_transport_config(transport_config(pace.clone()))
+                .build();
+            let accepting = match incoming.accept_with(Arc::new(config)) {
                 Ok(a) => a,
                 Err(e) => {
                     tracing::info!("incoming connection failed: {e}");
@@ -690,7 +726,7 @@ pub(super) async fn accept_loop(inner: Arc<Inner>) {
                         paths = %describe_paths(&conn),
                         "accepted connection"
                     );
-                    watch_paths(&conn, "incoming");
+                    watch_paths(&inner.endpoint, &conn, pace, "incoming");
                     handle_conn(inner, conn).await
                 }
                 Err(e) => tracing::info!(

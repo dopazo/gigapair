@@ -574,7 +574,7 @@ impl Inner {
         self.save_config()?;
         if matches!(
             key,
-            "relay_url" | "discovery" | "key_storage" | "congestion"
+            "relay_url" | "discovery" | "key_storage" | "congestion_local" | "congestion_internet"
         ) || (key == "max_parallel_downloads"
             && (self.config().max_parallel_downloads as u64)
                 < self.slot_count.load(Ordering::Relaxed))

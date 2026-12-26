@@ -106,3 +106,26 @@ side saves the contact only after its user confirms.
   pings (every 45 s) and incoming connections.
 - The service reuses its UDP port across restarts, so stored direct addresses
   stay valid on a LAN even without relays.
+
+## Sending pace
+
+QUIC's congestion control decides how fast to send. Gigapair picks it per
+connection from the path in use, and changes it if the path does:
+
+- **Local network** (same private /24, same IPv6 /64, link-local, or the same
+  public IPv4): Cubic, setting `congestion_local`.
+- **Internet or relay**, or when unsure: BBR, setting `congestion_internet`.
+
+Simulated links (random loss, 3 runs each) behind those defaults, in Mbit/s:
+
+| Link | Loss | Cubic | BBR |
+| --- | --- | --- | --- |
+| 100 Mbit/s, 40 ms | 0% | 94 | 87 |
+| 100 Mbit/s, 40 ms | 0.1% | 16 | 85 |
+| 100 Mbit/s, 40 ms | 1% | 3 | 73 |
+| 300 Mbit/s, 4 ms, bursty like Wi-Fi | 0% | 264 | 174 |
+| 300 Mbit/s, 4 ms, bursty like Wi-Fi | 0.1% | 58 | 137 |
+| 1 Gbit/s, under 1 ms | 0% | 958 | 951 |
+
+So on a local network that does lose packets, BBR is the better choice there
+too. The log line at the end of each file stream shows the loss.

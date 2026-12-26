@@ -33,16 +33,23 @@ pub enum Theme {
 }
 
 /// How this device paces the data it sends (QUIC congestion control).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Congestion {
-    /// Slows down on every lost packet. The QUIC default.
-    #[default]
+    /// Slows down on every lost packet. Best on clean, short links.
     Cubic,
     /// Paces by the measured bandwidth and round trip, so a lost packet
-    /// doesn't cut the speed. May help on Wi-Fi or other lossy links;
-    /// experimental.
+    /// doesn't cut the speed. Best on long or lossy links.
     Bbr,
+}
+
+impl Congestion {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cubic => "cubic",
+            Self::Bbr => "bbr",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,8 +85,10 @@ pub struct Config {
     pub discovery: bool,
     /// Upload limit in KiB/s; none means unlimited (RF-17).
     pub upload_limit_kib: Option<u64>,
-    /// Congestion control for what this device sends.
-    pub congestion: Congestion,
+    /// Congestion control for what this device sends over its local network.
+    pub congestion_local: Congestion,
+    /// The same over the internet or a relay.
+    pub congestion_internet: Congestion,
     /// Read each received file back from disk before finishing it, on top of
     /// the checks made while it arrives.
     pub verify_on_disk: bool,
@@ -104,7 +113,8 @@ impl Default for Config {
             relay_url: None,
             discovery: true,
             upload_limit_kib: None,
-            congestion: Congestion::Cubic,
+            congestion_local: Congestion::Cubic,
+            congestion_internet: Congestion::Bbr,
             verify_on_disk: false,
             max_parallel_downloads: 1,
             key_storage: KeyStorage::Auto,
@@ -153,7 +163,8 @@ pub const KEYS: &[&str] = &[
     "relay_url",
     "discovery",
     "upload_limit_kib",
-    "congestion",
+    "congestion_local",
+    "congestion_internet",
     "verify_on_disk",
     "max_parallel_downloads",
     "key_storage",
@@ -225,13 +236,8 @@ impl Config {
             "relay_url" => self.relay_url.clone(),
             "discovery" => Some(self.discovery.to_string()),
             "upload_limit_kib" => self.upload_limit_kib.map(|v| v.to_string()),
-            "congestion" => Some(
-                match self.congestion {
-                    Congestion::Cubic => "cubic",
-                    Congestion::Bbr => "bbr",
-                }
-                .to_owned(),
-            ),
+            "congestion_local" => Some(self.congestion_local.as_str().to_owned()),
+            "congestion_internet" => Some(self.congestion_internet.as_str().to_owned()),
             "verify_on_disk" => Some(self.verify_on_disk.to_string()),
             "max_parallel_downloads" => Some(self.max_parallel_downloads.to_string()),
             "key_storage" => Some(
@@ -260,6 +266,11 @@ impl Config {
             "true" | "on" | "yes" | "1" => Ok(true),
             "false" | "off" | "no" | "0" => Ok(false),
             _ => Err(invalid("use on or off")),
+        };
+        let congestion = |v: &str| match v.to_ascii_lowercase().as_str() {
+            "cubic" => Ok(Congestion::Cubic),
+            "bbr" => Ok(Congestion::Bbr),
+            _ => Err(invalid("use cubic or bbr")),
         };
         match key {
             "device_name" => self.device_name = opt(value),
@@ -296,13 +307,8 @@ impl Config {
                     },
                 }
             }
-            "congestion" => {
-                self.congestion = match value.to_ascii_lowercase().as_str() {
-                    "" | "cubic" => Congestion::Cubic,
-                    "bbr" => Congestion::Bbr,
-                    _ => return Err(invalid("use cubic or bbr")),
-                }
-            }
+            "congestion_local" => self.congestion_local = congestion(value)?,
+            "congestion_internet" => self.congestion_internet = congestion(value)?,
             "verify_on_disk" => self.verify_on_disk = boolean(value)?,
             "max_parallel_downloads" => {
                 self.max_parallel_downloads = value
@@ -393,10 +399,17 @@ auto_accept = true
         assert!(c.set("theme", "blue").is_err());
         c.set("direct_only", "on").unwrap();
         c.set("upload_limit_kib", "2048").unwrap();
-        assert_eq!(c.get("congestion").unwrap().as_deref(), Some("cubic"));
-        c.set("congestion", "BBR").unwrap();
-        assert_eq!(c.congestion, Congestion::Bbr);
-        assert!(c.set("congestion", "reno").is_err());
+        let get = |c: &Config, key| c.get(key).unwrap().unwrap();
+        assert_eq!(get(&c, "congestion_local"), "cubic");
+        assert_eq!(get(&c, "congestion_internet"), "bbr");
+        c.set("congestion_local", "BBR").unwrap();
+        c.set("congestion_internet", "cubic").unwrap();
+        assert_eq!(c.congestion_local, Congestion::Bbr);
+        assert_eq!(c.congestion_internet, Congestion::Cubic);
+        assert!(c.set("congestion_local", "reno").is_err());
+        // Files from before the setting was split still load.
+        let old: Config = toml::from_str("congestion = \"cubic\"").unwrap();
+        assert_eq!(old, Config::default());
         assert_eq!(c.get("verify_on_disk").unwrap().as_deref(), Some("false"));
         c.set("verify_on_disk", "on").unwrap();
         assert!(c.verify_on_disk);

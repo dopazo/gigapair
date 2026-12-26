@@ -11,6 +11,7 @@
 
 mod api;
 mod net;
+mod pace;
 mod pair;
 mod recv;
 mod send;
