@@ -244,9 +244,7 @@ pub fn relay_advice(name: &str, same_network: bool) -> String {
 /// Shown next to a relayed transfer when the other device looks to be on
 /// the same local network.
 pub fn same_network_hint(name: &str) -> String {
-    format!(
-        "You and {name} seem to share a router. Put both on the same Wi-Fi, or on cable."
-    )
+    format!("You and {name} seem to share a router. Put both on the same Wi-Fi, or on cable.")
 }
 
 #[cfg(test)]
