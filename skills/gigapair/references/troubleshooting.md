@@ -33,7 +33,7 @@ Each transfer shows `[direct]` or `[via relay (...)]` in `status` and `history`.
 **Same place, different networks.** The most common cause when both devices are at the same site: they are connected to the same router but on networks that the router keeps apart. For example, one on the regular Wi-Fi and the other on its 5 GHz network ("Home" and "Home-5G"), one on the guest network, or one on Wi-Fi and the other on cable. Gigapair notices this and prints under the transfer:
 
 ```text
-You and <name> seem to be behind the same router, but a direct connection could not be made. Make sure both devices are on the same network (the same Wi-Fi name, or both on cable).
+You and <name> seem to share a router. Put both on the same Wi-Fi, or on cable.
 ```
 
 Fix: connect both devices to the same network name. The transfer continues on its own.

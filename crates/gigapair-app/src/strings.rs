@@ -79,14 +79,13 @@ pub const SETTINGS_KEEP_AWAKE: &str = "Keep the computer awake";
 pub const SETTINGS_NOTIFICATIONS: &str = "Desktop notifications";
 pub const SETTINGS_START_LOGIN: &str = "Start with the computer";
 pub const SETTINGS_DIRECT_ONLY: &str = "Direct connections only";
-pub const SETTINGS_DIRECT_ONLY_NOTE: &str = "Your files never go through a relay: if no direct connection can be made, the transfer waits. Relays are still used to find your contacts and set up the connection.";
+pub const SETTINGS_DIRECT_ONLY_NOTE: &str = "Never sends files through a relay; waits instead";
 pub const RELAY_INFO_TITLE: &str = "What is a relay, and is it private?";
 /// Paragraphs of the relay explanation in the settings.
-pub const RELAY_INFO: [&str; 4] = [
-    "A relay is a server that helps two devices find each other and, when they cannot connect directly (for example because of the router or firewall), forwards their traffic between them.",
-    "By default Gigapair uses the public relays run by n0, the makers of iroh. They are shared third-party servers, not run by you or your contact.",
-    "Your files are end-to-end encrypted, so a relay cannot read them. It can see both devices' IP addresses, when you connect and roughly how much data moves. n0 advises against sending sensitive data through public relays.",
-    "For confidential material, turn on \"Direct connections only\" or run your own relay and enter its URL below. With direct only, file contents never go through a relay; small encrypted control messages used to set up the connection still can.",
+pub const RELAY_INFO: [&str; 3] = [
+    "A server that passes your data along when two devices can't connect directly. By default, a public one run by n0.",
+    "It can't open your files, which are end-to-end encrypted. It does see both IP addresses, when you send and how much.",
+    "For confidential files, turn on \"Direct connections only\" or use your own relay.",
 ];
 pub const SETTINGS_DISCOVERY: &str = "Let contacts find me after network changes";
 pub const SETTINGS_RELAY: &str = "Custom relay";
@@ -164,7 +163,7 @@ pub const RESTART_TEXT: &str = "Transfers pause for a few seconds and continue o
 pub const RESTART_NOW: &str = "Restart now";
 pub const NOT_DIRECT_SHORT: &str = "No direct connection";
 pub const NOT_SENDING: &str = "Waiting for you";
-pub const RELAY_KEEPS_TRYING: &str = "Nothing is being sent yet. Gigapair keeps trying and starts on its own if a direct connection appears.";
+pub const RELAY_KEEPS_TRYING: &str = "It starts on its own if a direct connection appears.";
 pub const RELAY_LOOK_AGAIN: &str = "Try direct again";
 pub const RELAY_ANYWAY: &str = "Continue through the relay";
 pub const RELAY_HELP: &str = "What is a relay?";
@@ -176,13 +175,13 @@ pub const SERVER: &str = "Server on the internet";
 /// The short explanation of a relay, next to the question about using one.
 /// Settings → Network has the long one (`RELAY_INFO`).
 pub const RELAY_HELP_TEXT: [&str; 3] = [
-    "A relay is a server that passes the data along when two devices can't reach each other, for example because of a router or a firewall.",
-    "It is usually slower: your files take a detour, and by default the server is a public one shared with other people. You can set your own in Settings, Network.",
-    "It is private: your files are encrypted from end to end, so the server can't open them. It can see both devices' internet addresses, when you send and roughly how much.",
+    "A server that passes your data along when two devices can't connect directly.",
+    "Slower: it's a detour through a shared server.",
+    "Private: it can't open your files. It does see both IP addresses, when you send and how much.",
 ];
-pub const RELAY_IN_USE: &str = "Going through a relay, which is usually slower than a direct connection. It switches to direct on its own if it can.";
+pub const RELAY_IN_USE: &str = "Going through a relay: slower than direct.";
 pub const SETTINGS_ASK_RELAY: &str = "Ask before using a relay";
-pub const SETTINGS_ASK_RELAY_TEXT: &str = "When you send and no direct connection can be made, the transfer waits for your answer. Turn it off to go through the relay without asking.";
+pub const SETTINGS_ASK_RELAY_TEXT: &str = "Off: it sends through the relay without asking";
 pub fn version_line(version: &str) -> String {
     format!("Gigapair {version}")
 }

@@ -214,10 +214,9 @@ pub enum Event {
 }
 
 /// Explanation shown the first time a relay is used (spec, "Arquitectura").
-pub const RELAY_NOTICE: &str = "This transfer goes through a relay because a direct connection \
-could not be made. The relay only forwards end-to-end encrypted data and cannot read your files, \
-but it can see both devices' IP addresses, when you transfer and how much. You can turn on \
-\"direct only\" or use your own relay in the settings.";
+pub const RELAY_NOTICE: &str = "It can't open your files, which are end-to-end encrypted. \
+It does see both IP addresses, when you send and how much. To avoid relays, turn on \
+\"direct only\" in the settings.";
 
 /// The service's answer to a request it can't read: one added after its
 /// version, from a newer app or CLI. Normally an older service is restarted
@@ -236,19 +235,17 @@ pub fn relay_advice(name: &str, same_network: bool) -> String {
     let check = if same_network {
         same_network_hint(name)
     } else {
-        "Worth checking first, on both devices: turn off any VPN, let Gigapair through the \
-firewall (on Windows, install it with the .msi), and if you are in the same place, use the same \
-Wi-Fi network."
+        "Check on both devices: VPN off, Gigapair allowed in the firewall, same Wi-Fi if you're together."
             .to_owned()
     };
-    format!("Sending through a relay is usually much slower. {check}")
+    format!("Using a relay is usually much slower. {check}")
 }
 
 /// Shown next to a relayed transfer when the other device looks to be on
 /// the same local network.
 pub fn same_network_hint(name: &str) -> String {
     format!(
-        "You and {name} seem to be behind the same router, but a direct connection could not be made. Make sure both devices are on the same network (the same Wi-Fi name, or both on cable)."
+        "You and {name} seem to share a router. Put both on the same Wi-Fi, or on cable."
     )
 }
 
