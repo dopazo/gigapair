@@ -114,9 +114,9 @@ connection from the path in use, and changes it if the path does:
 
 - **Local network** (same private /24, same IPv6 /64, link-local, or the same
   public IPv4): Cubic, setting `congestion_local`.
-- **Internet or relay**, or when unsure: BBR, setting `congestion_internet`.
+- **Internet or relay**, or when unsure: Cubic, setting `congestion_internet`.
 
-Simulated links (random loss, 3 runs each) behind those defaults, in Mbit/s:
+Simulated links (random loss, 3 runs each), in Mbit/s:
 
 | Link | Loss | Cubic | BBR |
 | --- | --- | --- | --- |
@@ -127,5 +127,18 @@ Simulated links (random loss, 3 runs each) behind those defaults, in Mbit/s:
 | 300 Mbit/s, 4 ms, bursty like Wi-Fi | 0.1% | 58 | 137 |
 | 1 Gbit/s, under 1 ms | 0% | 958 | 951 |
 
-So on a local network that does lose packets, BBR is the better choice there
-too. The log line at the end of each file stream shows the loss.
+BBR copes much better with loss, and was the internet default up to
+0.1.0-beta.8. It isn't now because noq's BBR (1.4.0 to 1.7.0 at least) can get
+stuck near zero with no loss at all:
+
+- Small messages on an idle connection, such as pings, are taken as the speed
+  of the link ([noq#852](https://github.com/n0-computer/noq/issues/852)).
+- On Windows it then can't recover: timers fire about every 16 ms, and the
+  pacer discards the sending credit beyond its 2 ms burst.
+
+On a simulated 30 MB/s, 30 ms link, after 20 s of small messages, BBR on
+Windows stayed at 0.0 MB/s for the 15 s measured; with the noq#852 fix it
+averaged 27.9 MB/s. In a real 25.6 GB send, BBR averaged 1 to 3 MB/s and Cubic
+about 23 MB/s in its first minute. Go back to BBR once noq fixes this.
+
+On a network that loses packets, BBR is still worth a try. The log line at the end of each file stream shows the loss.

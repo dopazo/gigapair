@@ -63,6 +63,10 @@ pub struct SeedContact {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Which one-time changes the file already went through (see `migrate`).
+    /// Files from before this field count as 0.
+    #[serde(default)]
+    pub settings_version: u32,
     /// Name shown to contacts. Defaults to the host name.
     pub device_name: Option<String>,
     /// Where received files go. Defaults to `Downloads/Gigapair`.
@@ -90,7 +94,8 @@ pub struct Config {
     pub upload_limit_kib: Option<u64>,
     /// Congestion control for what this device sends over its local network.
     pub congestion_local: Congestion,
-    /// The same over the internet or a relay.
+    /// The same over the internet or a relay. Cubic until noq fixes BBR, which
+    /// can get stuck near zero after idle time (see docs/transfer-protocol.md).
     pub congestion_internet: Congestion,
     /// Read each received file back from disk before finishing it, on top of
     /// the checks made while it arrives.
@@ -106,6 +111,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            settings_version: SETTINGS_VERSION,
             device_name: None,
             download_dir: None,
             keep_awake: true,
@@ -118,7 +124,7 @@ impl Default for Config {
             discovery: true,
             upload_limit_kib: None,
             congestion_local: Congestion::Cubic,
-            congestion_internet: Congestion::Bbr,
+            congestion_internet: Congestion::Cubic,
             verify_on_disk: false,
             max_parallel_downloads: 1,
             key_storage: KeyStorage::Auto,
@@ -155,6 +161,9 @@ pub enum ConfigError {
     },
 }
 
+/// Current `Config::settings_version`.
+const SETTINGS_VERSION: u32 = 1;
+
 /// Settings that `config get/set` can read and change.
 pub const KEYS: &[&str] = &[
     "device_name",
@@ -179,16 +188,36 @@ impl Config {
     /// Loads `path`, or the defaults if it doesn't exist.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).map_err(|source| ConfigError::Parse {
-                path: path.to_path_buf(),
-                source,
-            }),
+            Ok(text) => {
+                let mut config: Self =
+                    toml::from_str(&text).map_err(|source| ConfigError::Parse {
+                        path: path.to_path_buf(),
+                        source,
+                    })?;
+                config.migrate();
+                Ok(config)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(source) => Err(ConfigError::Read {
                 path: path.to_path_buf(),
                 source,
             }),
         }
+    }
+
+    /// Applies the one-time changes this config hasn't had. The file itself
+    /// changes with the next save, so until then this repeats on each load.
+    fn migrate(&mut self) {
+        // Saving any setting wrote them all, so `bbr` here is almost always
+        // the old default and not a choice. Choosing it again sticks.
+        if self.settings_version < 1 && self.congestion_internet == Congestion::Bbr {
+            self.congestion_internet = Congestion::Cubic;
+            tracing::info!(
+                "congestion_internet changed from bbr, the old default, to cubic; \
+                 `gigapair config set congestion_internet bbr` brings it back"
+            );
+        }
+        self.settings_version = self.settings_version.max(SETTINGS_VERSION);
     }
 
     /// Writes the config atomically (temp file + rename).
@@ -395,6 +424,29 @@ auto_accept = true
         assert!(c.contacts[0].auto_accept);
     }
 
+    /// The old internet default moves to Cubic once; choosing BBR later, or
+    /// having chosen it for the local network, is respected.
+    #[test]
+    fn saved_bbr_default_moves_to_cubic_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "theme = \"dark\"\ncongestion_local = \"bbr\"\ncongestion_internet = \"bbr\"",
+        )
+        .unwrap();
+        let mut c = Config::load(&path).unwrap();
+        assert_eq!(c.congestion_internet, Congestion::Cubic);
+        assert_eq!(c.congestion_local, Congestion::Bbr);
+        assert_eq!(c.theme, Theme::Dark);
+
+        c.set("congestion_internet", "bbr").unwrap();
+        c.save(&path).unwrap();
+        let again = Config::load(&path).unwrap();
+        assert_eq!(again.congestion_internet, Congestion::Bbr);
+        assert_eq!(again, c);
+    }
+
     #[test]
     fn save_and_load() {
         let dir = tempfile::tempdir().unwrap();
@@ -408,15 +460,16 @@ auto_accept = true
         c.set("upload_limit_kib", "2048").unwrap();
         let get = |c: &Config, key| c.get(key).unwrap().unwrap();
         assert_eq!(get(&c, "congestion_local"), "cubic");
-        assert_eq!(get(&c, "congestion_internet"), "bbr");
+        assert_eq!(get(&c, "congestion_internet"), "cubic");
         c.set("congestion_local", "BBR").unwrap();
-        c.set("congestion_internet", "cubic").unwrap();
+        c.set("congestion_internet", "bbr").unwrap();
         assert_eq!(c.congestion_local, Congestion::Bbr);
-        assert_eq!(c.congestion_internet, Congestion::Cubic);
+        assert_eq!(c.congestion_internet, Congestion::Bbr);
         assert!(c.set("congestion_local", "reno").is_err());
         // Files from before the setting was split still load.
-        let old: Config = toml::from_str("congestion = \"cubic\"").unwrap();
-        assert_eq!(old, Config::default());
+        let old_path = dir.path().join("old.toml");
+        std::fs::write(&old_path, "congestion = \"cubic\"").unwrap();
+        assert_eq!(Config::load(&old_path).unwrap(), Config::default());
         assert_eq!(c.get("verify_on_disk").unwrap().as_deref(), Some("false"));
         c.set("verify_on_disk", "on").unwrap();
         assert!(c.verify_on_disk);

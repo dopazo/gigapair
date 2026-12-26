@@ -236,7 +236,7 @@ gigapair config set relay_url https://relay.example.com
 gigapair config set relay_url ""              # back to the public relays
 gigapair config set verify_on_disk true        # read each received file back from disk before finishing it
 gigapair config set congestion_local bbr      # sending pace on the same network (default cubic); restart the service to apply
-gigapair config set congestion_internet cubic # the same over the internet or a relay (default bbr)
+gigapair config set congestion_internet bbr   # the same over the internet or a relay (default cubic)
 ```
 
 Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `ask_before_relay`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
@@ -301,6 +301,8 @@ name = "workstation"
 node_id = "<node id>"
 auto_accept = true
 ```
+
+To use BBR over the internet, run `gigapair config set congestion_internet bbr`. If you write it in the file yourself, also add `settings_version = 1` at the top: without it, `bbr` counts as the old default and is read as `cubic`.
 
 The service uses each platform's native mechanism:
 
