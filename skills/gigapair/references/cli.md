@@ -76,11 +76,11 @@ NAS         offline   on           b21d…
 `status`, `requests` and `history` print one line per transfer:
 
 ```text
-633efa0e  → Studio Mac  Season 2 raw footage/  Transferring  620.0 MB/3.2 GB (19.4%)  6.1 MB/s  ETA 6m 58s  [direct]
+633efa0e  → Studio Mac  Season 2 raw footage/  Transferring  620.0 MB/3.2 GB (19.4%)  6.1 MB/s  ETA 6m 58s  avg 5.8 MB/s, peak 7.4 MB/s  [direct]
 5a861ebe  ← NAS  photo-library-2025.zip  Awaiting your answer  0 B/860.0 MB (0.0%)
 ```
 
-Fields: short id, direction (`→` sending to, `←` receiving from) and contact, label (the first item; a folder ends in `/`, and several items read like `cut-a.mov + 2 more`), state, bytes done/total (percent), then speed, ETA and connection when known. The connection is `[direct]`, `[via relay (<relay>)]` or `[via relay]`. Indented lines below a transfer carry a note, the error of a failed one, or a hint that both devices look to be on the same network.
+Fields: short id, direction (`→` sending to, `←` receiving from) and contact, label (the first item; a folder ends in `/`, and several items read like `cut-a.mov + 2 more`), state, bytes done/total (percent), then speed, ETA, average and peak speed, and connection when known. The average covers only the time spent moving data, not pauses or waits; it stays in `history` (missing for transfers made before this was measured). The connection is `[direct]`, `[via relay (<relay>)]` or `[via relay]`. Indented lines below a transfer carry a note, the error of a failed one, or a hint that both devices look to be on the same network.
 
 `gigapair status` starts with a summary:
 
@@ -91,9 +91,10 @@ Relay:       https://… (direct only)
 Downloads:   /home/me/Downloads/Gigapair
 Keep awake:  on, preventing sleep now
 Requests:    2 waiting (`gigapair requests`)
+Restart:     needed to apply changed settings (`gigapair service stop`, then `gigapair service start`)
 ```
 
-`(direct only)` and the `Requests:` line appear only when they apply. `No active transfers.` means nothing is running.
+`(direct only)` and the `Requests:` and `Restart:` lines appear only when they apply. `No active transfers.` means nothing is running.
 
 `gigapair service status`:
 

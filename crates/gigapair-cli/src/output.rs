@@ -69,6 +69,9 @@ pub fn print_transfers(list: &[TransferInfo]) {
         if let Some(eta) = t.eta_secs {
             line.push_str(&format!("  ETA {}", format_duration(eta)));
         }
+        if let Some(st) = &t.stats {
+            line.push_str(&format!("  {}", s::speeds(st)));
+        }
         if !conn.is_empty() {
             line.push_str(&format!("  [{conn}]"));
         }
@@ -104,6 +107,11 @@ pub fn progress_line(t: &TransferInfo) -> String {
     if let Some(eta) = t.eta_secs {
         line.push_str(&format!("  ETA {}", format_duration(eta)));
     }
+    if t.status.is_terminal()
+        && let Some(st) = &t.stats
+    {
+        line.push_str(&format!("  {}", s::speeds(st)));
+    }
     if let Some(c) = &t.conn {
         line.push_str(&format!("  [{}]", c.label()));
     }
@@ -116,6 +124,9 @@ pub fn progress_line(t: &TransferInfo) -> String {
 /// `gigapair show`: the transfer's line, where it is, and its files.
 pub fn print_details(d: &TransferDetails) {
     print_transfers(std::slice::from_ref(&d.transfer));
+    if let Some(st) = &d.transfer.stats {
+        println!("{}", s::moving_time(st));
+    }
     if d.locations.is_empty() {
         println!("{}", s::NO_LOCATIONS);
     } else {

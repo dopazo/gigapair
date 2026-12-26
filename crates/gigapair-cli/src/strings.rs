@@ -1,7 +1,7 @@
 //! User-facing text of the CLI, kept in one place for later translation.
 
 use gigapair_core::api::StatusInfo;
-use gigapair_core::types::format_bytes;
+use gigapair_core::types::{TransferStats, format_bytes, format_duration};
 
 pub const NO_REQUESTS: &str = "No incoming transfers waiting for an answer.";
 pub const ACCEPT_HINT: &str =
@@ -83,6 +83,24 @@ pub fn sending(label: &str, peer: &str, bytes: u64, id: &str) -> String {
     format!("Sending {label} ({}) to {peer} [{id}]", format_bytes(bytes))
 }
 
+pub const RESTART_HINT: &str = "Changed settings are waiting for a restart of the service: `gigapair service stop`, then `gigapair service start`. Transfers continue on their own.";
+pub const RESTART_NEEDED: &str = "Restart:     needed to apply changed settings (`gigapair service stop`, then `gigapair service start`)";
+
+pub fn speeds(st: &TransferStats) -> String {
+    format!(
+        "avg {}/s, peak {}/s",
+        format_bytes(st.avg_bps),
+        format_bytes(st.peak_bps)
+    )
+}
+
+pub fn moving_time(st: &TransferStats) -> String {
+    format!(
+        "Time transferring: {}",
+        format_duration(st.active_ms.div_ceil(1000))
+    )
+}
+
 pub fn status_header(info: &StatusInfo) -> String {
     let mut lines = vec![
         format!("Device:      {}", info.device_name),
@@ -111,6 +129,9 @@ pub fn status_header(info: &StatusInfo) -> String {
             "Requests:    {} waiting (`gigapair requests`)",
             info.pending_requests
         ));
+    }
+    if info.restart_needed {
+        lines.push(RESTART_NEEDED.to_owned());
     }
     lines.join("\n")
 }

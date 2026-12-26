@@ -127,6 +127,8 @@ mod tests {
             file_count: 1,
             speed_bps: speed,
             eta_secs: None,
+            stats: None,
+            speed_samples: Vec::new(),
             conn: None,
             error: None,
             note: None,

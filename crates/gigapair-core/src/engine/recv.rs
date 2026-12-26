@@ -204,6 +204,7 @@ pub(super) fn handle_offer(inner: &Arc<Inner>, remote: EndpointId, offer: Offer)
         created_at: now_secs(),
         finished_at: None,
         sources: Vec::new(),
+        meter: Default::default(),
     };
     let files: Vec<FileRow> = offer
         .files

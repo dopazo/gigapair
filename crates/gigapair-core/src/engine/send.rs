@@ -61,6 +61,7 @@ pub(super) async fn create(
         created_at: now_secs(),
         finished_at: None,
         sources,
+        meter: Default::default(),
     };
     let files: Vec<FileRow> = scan
         .files

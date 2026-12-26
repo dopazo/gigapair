@@ -175,6 +175,9 @@ pub struct StatusInfo {
     pub download_dir: String,
     pub active_transfers: u32,
     pub pending_requests: u32,
+    /// A setting changed that only applies once the service restarts.
+    #[serde(default)]
+    pub restart_needed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -246,6 +249,12 @@ mod tests {
             file_count: 1,
             speed_bps: 0,
             eta_secs: None,
+            stats: Some(crate::types::TransferStats {
+                avg_bps: 1,
+                peak_bps: 2,
+                active_ms: 3,
+            }),
+            speed_samples: vec![1, 2],
             conn: None,
             error: None,
             note: None,

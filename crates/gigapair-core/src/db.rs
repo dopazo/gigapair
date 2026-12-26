@@ -9,6 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::engine::MeterTotals;
 use crate::types::{ConnInfo, ConnKind, Contact, Direction, TransferStatus, now_secs};
 
 #[derive(Debug, thiserror::Error)]
@@ -55,7 +56,11 @@ CREATE TABLE IF NOT EXISTS transfers (
     created_at  INTEGER NOT NULL,
     finished_at INTEGER,
     -- Sender: JSON list of the paths the user chose, for "retry".
-    sources     TEXT
+    sources     TEXT,
+    -- Speed: time spent moving data, bytes moved in it, best speed.
+    active_ms   INTEGER NOT NULL DEFAULT 0,
+    moved_bytes INTEGER NOT NULL DEFAULT 0,
+    peak_bps    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS transfers_status ON transfers(status);
 
@@ -109,6 +114,7 @@ pub struct TransferRow {
     pub created_at: i64,
     pub finished_at: Option<i64>,
     pub sources: Vec<String>,
+    pub meter: MeterTotals,
 }
 
 /// One row of `transfer_files`.
@@ -171,6 +177,7 @@ impl Db {
             return Err(DbError::TooNew(version));
         }
         conn.execute_batch(SCHEMA)?;
+        add_missing_columns(&conn)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -441,6 +448,19 @@ impl Db {
         Ok(())
     }
 
+    pub fn set_meter(&self, id: &str, m: MeterTotals) -> DbResult<()> {
+        self.lock().execute(
+            "UPDATE transfers SET active_ms = ?2, moved_bytes = ?3, peak_bps = ?4 WHERE id = ?1",
+            params![
+                id,
+                m.active_ms as i64,
+                m.moved_bytes as i64,
+                m.peak_bps as i64
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn set_dest_dir(&self, id: &str, dir: &str) -> DbResult<()> {
         self.lock().execute(
             "UPDATE transfers SET dest_dir = ?2 WHERE id = ?1",
@@ -592,9 +612,29 @@ impl Db {
     }
 }
 
+/// Columns added to `transfers` after the first release. An older version
+/// ignores them, so the schema version stays and going back still works.
+fn add_missing_columns(conn: &Connection) -> DbResult<()> {
+    for name in ["active_ms", "moved_bytes", "peak_bps"] {
+        let exists: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('transfers') WHERE name = ?1",
+            [name],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            conn.execute(
+                &format!("ALTER TABLE transfers ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0"),
+                [],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 const TRANSFER_SELECT: &str =
     "SELECT id, direction, peer, peer_name, status, label, total_size, file_count,
-    done_bytes, dest_dir, conn_kind, relay, error, created_at, finished_at, sources FROM transfers";
+    done_bytes, dest_dir, conn_kind, relay, error, created_at, finished_at, sources,
+    active_ms, moved_bytes, peak_bps FROM transfers";
 
 fn conn_kind_str(k: ConnKind) -> &'static str {
     match k {
@@ -657,12 +697,49 @@ fn transfer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbResult<Transfe
             .get::<_, Option<String>>(15)?
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
+        meter: MeterTotals {
+            active_ms: r.get::<_, i64>(16)? as u64,
+            moved_bytes: r.get::<_, i64>(17)? as u64,
+            peak_bps: r.get::<_, i64>(18)? as u64,
+        },
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speed_columns_are_added_to_an_older_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The table as the first releases created it.
+        conn.execute_batch(
+            "CREATE TABLE transfers (id TEXT PRIMARY KEY, direction TEXT NOT NULL,
+                peer TEXT NOT NULL, peer_name TEXT NOT NULL, status TEXT NOT NULL,
+                label TEXT NOT NULL, total_size INTEGER NOT NULL, file_count INTEGER NOT NULL,
+                done_bytes INTEGER NOT NULL DEFAULT 0, dest_dir TEXT, conn_kind TEXT, relay TEXT,
+                error TEXT, created_at INTEGER NOT NULL, finished_at INTEGER, sources TEXT);
+             INSERT INTO transfers (id, direction, peer, peer_name, status, label, total_size,
+                file_count, created_at)
+             VALUES ('old', 'send', 'p', 'Ana', 'completed', 'x', 10, 1, 1);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        let db = Db::init(conn).unwrap();
+        assert_eq!(
+            db.transfer("old").unwrap().unwrap().meter,
+            MeterTotals::default()
+        );
+        let m = MeterTotals {
+            active_ms: 5,
+            moved_bytes: 6,
+            peak_bps: 7,
+        };
+        db.set_meter("old", m).unwrap();
+        // Opening it again must not add them twice.
+        let db = Db::init(db.conn.into_inner().unwrap()).unwrap();
+        assert_eq!(db.transfer("old").unwrap().unwrap().meter, m);
+    }
 
     fn sample(id: &str, status: TransferStatus) -> TransferRow {
         TransferRow {
@@ -681,6 +758,7 @@ mod tests {
             created_at: 1,
             finished_at: None,
             sources: vec!["/a".into()],
+            meter: MeterTotals::default(),
         }
     }
 

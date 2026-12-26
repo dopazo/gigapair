@@ -167,6 +167,8 @@ pub struct Palette {
     pub signal: Hsla,
     pub signal_ink: Hsla,
     pub danger: Hsla,
+    /// The dot of a contact that can be reached.
+    pub online: Hsla,
     /// Danger text on the inverted band.
     pub danger_on_band: Hsla,
     pub cell_empty: Hsla,
@@ -177,7 +179,7 @@ impl Palette {
     pub fn get(cx: &App) -> Self {
         let dark = Theme::global(cx).is_dark();
         let c = |v: u32| -> Hsla { rgb(v).into() };
-        let (signal, signal_ink, danger) = (c(0xFFC929), c(0x1A1712), c(0xE5484D));
+        let (signal, signal_ink) = (c(0xFFC929), c(0x1A1712));
         if dark {
             Self {
                 bg: c(0x1C1D21),
@@ -185,11 +187,12 @@ impl Palette {
                 sunken: c(0x17181B),
                 ink: c(0xF1F2F4),
                 ink_2: c(0xA9ADB6),
-                ink_3: c(0x737882),
+                ink_3: c(0x979CA6),
                 line: c(0x34363D),
                 signal,
                 signal_ink,
-                danger,
+                danger: c(0xF2666A),
+                online: c(0x4CC38A),
                 danger_on_band: c(0xC9282E),
                 cell_empty: c(0x303238),
                 cell_flight: c(0x6B5A1F),
@@ -201,11 +204,12 @@ impl Palette {
                 sunken: c(0xE9EBEF),
                 ink: c(0x17181C),
                 ink_2: c(0x565A64),
-                ink_3: c(0x8A8F99),
+                ink_3: c(0x646973),
                 line: c(0xDCDFE5),
                 signal,
                 signal_ink,
-                danger,
+                danger: c(0xC0262C),
+                online: c(0x1F7A4D),
                 danger_on_band: c(0xFF8A8D),
                 cell_empty: c(0xE2E5EA),
                 cell_flight: c(0xFFE58F),

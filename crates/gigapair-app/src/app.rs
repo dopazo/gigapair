@@ -16,8 +16,9 @@ use gigapair_core::types::{
 use gigapair_core::update::UpdateInfo;
 use gpui_kit::base::{SelectableText, TextSelection};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
@@ -26,10 +27,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AppContext, ClipboardItem, Context, Div, Entity, ExternalPaths, FontFeatures,
-    FontWeight, Hsla, InteractiveElement, IntoElement, Keystroke, MouseButton, ParentElement,
-    PathPromptOptions, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Svg, Window, div, px, svg,
+    Anchor, AnyElement, AppContext, ClipboardItem, Context, Div, ElementId, Entity, ExternalPaths,
+    FontFeatures, FontWeight, Hsla, InteractiveElement, IntoElement, Keystroke, MouseButton,
+    ParentElement, PathPromptOptions, Render, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Subscription, Svg, Window, div, px, relative, svg,
 };
 
 use crate::backend::{Backend, BackendMsg};
@@ -62,6 +63,8 @@ pub struct GigapairApp {
     /// The "What is a relay?" panel in the settings is open.
     relay_info_open: bool,
     remove_armed: bool,
+    /// The transfer whose "Cancel" waits for a confirmation.
+    cancel_asked: Option<String>,
     /// "Delete this device's data" was clicked once; the next click deletes.
     reset_armed: bool,
     resetting: bool,
@@ -72,6 +75,14 @@ pub struct GigapairApp {
     logs_dir: Option<PathBuf>,
     /// Settings → Check for updates.
     update: UpdateCheck,
+    /// "Restart now" was clicked; the service is on its way back.
+    restarting: bool,
+    settings_tab: SettingsTab,
+    /// Add contact shows "I have a code" instead of this device's code.
+    have_code: bool,
+    /// Why the pasted code didn't work, shown under the field.
+    code_error: Option<String>,
+    contacts_loaded: bool,
     code_input: Entity<InputState>,
     pair_name_inputs: HashMap<String, Entity<InputState>>,
     rename_input: Entity<InputState>,
@@ -82,7 +93,8 @@ pub struct GigapairApp {
     clear_armed: bool,
     history_search: Entity<InputState>,
     history_dir: Option<Direction>,
-    history_outcome: Outcome,
+    /// Only failed, cancelled or rejected transfers.
+    history_problems: bool,
     /// Finished transfers loaded; "Show older" raises it.
     history_limit: u32,
     /// The service may hold older finished transfers than were loaded.
@@ -92,13 +104,12 @@ pub struct GigapairApp {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The history's "how it ended" filter.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Outcome {
-    All,
-    Completed,
-    /// Failed, cancelled or rejected.
-    Problems,
+enum SettingsTab {
+    General,
+    Network,
+    Advanced,
+    About,
 }
 
 /// Finished transfers loaded at first, and added by each "Show older".
@@ -149,7 +160,7 @@ impl GigapairApp {
         let rename_input = input(s::NAME_PLACEHOLDER, window, cx);
         let device_input = input(s::SETTINGS_DEVICE, window, cx);
         let relay_input = input("https://relay.example.com", window, cx);
-        let limit_input = input("0", window, cx);
+        let limit_input = input(s::NO_LIMIT, window, cx);
         let history_search = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(s::SEARCH_HISTORY)
@@ -167,18 +178,31 @@ impl GigapairApp {
                 }
             })
         };
+        let on_commit =
+            |input: &Entity<InputState>,
+             window: &mut Window,
+             cx: &mut Context<Self>,
+             f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                cx.subscribe_in(input, window, move |app, _, ev: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } | InputEvent::Blur = ev {
+                        f(app, window, cx)
+                    }
+                })
+            };
         let weak = cx.entity().downgrade();
         let subscriptions = vec![
             on_enter(&code_input, window, cx, Self::join_code),
             on_enter(&rename_input, window, cx, Self::save_rename),
-            on_enter(&device_input, window, cx, |app, window, cx| {
-                app.save_input("device_name", app.device_input.clone(), window, cx)
-            }),
-            on_enter(&relay_input, window, cx, |app, window, cx| {
-                app.save_input("relay_url", app.relay_input.clone(), window, cx)
-            }),
-            on_enter(&limit_input, window, cx, |app, window, cx| {
-                app.save_input("upload_limit_kib", app.limit_input.clone(), window, cx)
+            // A setting typed in a field is saved on Enter or on leaving it.
+            on_commit(&device_input, window, cx, Self::save_device_name),
+            on_commit(&relay_input, window, cx, Self::save_relay),
+            on_commit(&limit_input, window, cx, Self::save_limit),
+            cx.subscribe_in(&code_input, window, |app, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev
+                    && app.code_error.take().is_some()
+                {
+                    cx.notify()
+                }
             }),
             cx.subscribe_in(&history_search, window, |_, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
@@ -212,12 +236,18 @@ impl GigapairApp {
             relay_banner: None,
             relay_info_open: false,
             remove_armed: false,
+            cancel_asked: None,
             reset_armed: false,
             resetting: false,
             renaming: false,
             start_at_login: gigapair_core::service::status().ok().map(|s| s.installed),
             logs_dir: AppDirs::from_env().ok().map(|d| d.logs),
             update: UpdateCheck::NotYet,
+            restarting: false,
+            settings_tab: SettingsTab::General,
+            have_code: false,
+            code_error: None,
+            contacts_loaded: false,
             code_input,
             pair_name_inputs: HashMap::new(),
             rename_input,
@@ -227,7 +257,7 @@ impl GigapairApp {
             clear_armed: false,
             history_search,
             history_dir: None,
-            history_outcome: Outcome::All,
+            history_problems: false,
             history_limit: HISTORY_PAGE,
             history_more: false,
             expanded: HashMap::new(),
@@ -333,21 +363,28 @@ impl GigapairApp {
     }
 
     fn load_contacts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.call(Request::Contacts, window, cx, |app, r, _, cx| {
+        self.call(Request::Contacts, window, cx, |app, r, window, cx| {
             if let Response::Contacts(list) = r {
                 if let Page::Contact(id) = &app.page
                     && !list.iter().any(|c| &c.node_id == id)
                 {
-                    app.page = Page::AddContact;
+                    app.page = match list.first() {
+                        Some(c) => Page::Contact(c.node_id.clone()),
+                        None => Page::AddContact,
+                    };
                 }
-                if app.page == Page::AddContact
+                // Start on the first contact. Later the page is the user's
+                // choice: contacts coming and going must not change it.
+                if !app.contacts_loaded
+                    && app.page == Page::AddContact
                     && app.pending_pairs.is_empty()
-                    && app.pair_code.is_none()
                     && let Some(first) = list.first()
                 {
                     app.page = Page::Contact(first.node_id.clone());
                 }
+                app.contacts_loaded = true;
                 app.contacts = list;
+                app.ensure_pair_code(window, cx);
                 cx.notify();
             }
         });
@@ -385,13 +422,8 @@ impl GigapairApp {
                     let limit = app.config_str("upload_limit_kib");
                     app.relay_input
                         .update(cx, |i, cx| i.set_value(relay, window, cx));
-                    app.limit_input.update(cx, |i, cx| {
-                        i.set_value(
-                            if limit.is_empty() { "0".into() } else { limit },
-                            window,
-                            cx,
-                        )
-                    });
+                    app.limit_input
+                        .update(cx, |i, cx| i.set_value(limit_from_kib(&limit), window, cx));
                     cx.notify();
                 }
             },
@@ -406,25 +438,23 @@ impl GigapairApp {
     }
 
     /// The Cubic/BBR choice for the setting `key`.
-    fn congestion_buttons(
+    fn congestion_choice(
         &self,
         id: &'static str,
         key: &'static str,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Div {
+        let p = Palette::get(cx);
         let current = self.config_str(key);
-        h_flex().gap(px(6.)).children(
+        segmented(&p).children(
             [
                 (0usize, s::CONGESTION_CUBIC, "cubic"),
                 (1, s::CONGESTION_BBR, "bbr"),
             ]
             .map(|(i, text, value)| {
-                Button::new((id, i))
-                    .label(text)
-                    .when(current == value, |b| b.primary())
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.set_config(key, value.to_owned(), window, cx)
-                    }))
+                segment((id, i), text, current == value, &p, cx).on_click(cx.listener(
+                    move |app, _, window, cx| app.set_config(key, value.to_owned(), window, cx),
+                ))
             }),
         )
     }
@@ -461,6 +491,7 @@ impl GigapairApp {
         match msg {
             BackendMsg::Connected => {
                 self.connected = true;
+                self.restarting = false;
                 self.last_error = None;
                 self.refresh_all(window, cx);
             }
@@ -635,14 +666,65 @@ impl GigapairApp {
         cx.notify();
     }
 
-    /// Cancels every "click again to …" button. Returns whether one was
-    /// armed.
+    /// Drops every question waiting for a second click. Returns whether
+    /// there was one.
     fn disarm(&mut self) -> bool {
-        let was = self.remove_armed || self.reset_armed || self.clear_armed;
+        let was = self.remove_armed
+            || self.reset_armed
+            || self.clear_armed
+            || self.cancel_asked.is_some();
         self.remove_armed = false;
         self.reset_armed = false;
         self.clear_armed = false;
+        self.cancel_asked = None;
         was
+    }
+
+    /// Reads the settings again: the CLI may have changed them.
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(Page::Settings, cx);
+        self.load_config(window, cx);
+        self.load_status(window, cx);
+    }
+
+    fn open_pairing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(Page::AddContact, cx);
+        self.ensure_pair_code(window, cx);
+    }
+
+    /// Has a code ready when the page that shows it opens. One that expires
+    /// while on screen isn't replaced on its own, so a forgotten window
+    /// doesn't keep this device open to pairing.
+    fn ensure_pair_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let valid = self
+            .pair_code
+            .as_ref()
+            .is_some_and(|(_, expires_at)| *expires_at > now_secs());
+        if self.page == Page::AddContact
+            && !self.have_code
+            && self.pending_pairs.is_empty()
+            && !valid
+        {
+            self.create_code(window, cx);
+        }
+    }
+
+    fn create_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.call(Request::PairCreate, window, cx, |app, r, _, cx| {
+            if let Response::PairCode { code, expires_at } = r {
+                app.pair_code = Some((code, expires_at));
+                cx.notify();
+            }
+        })
+    }
+
+    /// Restarts the service so it reads its settings again. The connection
+    /// to it (`backend`) starts it when it finds it gone.
+    fn restart_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::info!("restarting the service to apply settings");
+        self.restarting = true;
+        self.act(Request::Shutdown, window, cx);
+        cx.notify();
     }
 
     /// The window's keyboard shortcuts (listed by `s::shortcuts`). Returns
@@ -664,6 +746,12 @@ impl GigapairApp {
         if !m.secondary(cx) || m.alt {
             return false;
         }
+        let digit = k.key.len() == 1 && ("1"..="9").contains(&k.key.as_str());
+        let leaves = digit || matches!(k.key.as_str(), "n" | "f");
+        if self.page == Page::Settings && leaves && !m.shift {
+            // Saves the field being typed in before the page changes.
+            window.blur(cx);
+        }
         let contact = match &self.page {
             Page::Contact(id) => Some(id.clone()),
             _ => None,
@@ -673,8 +761,8 @@ impl GigapairApp {
                 let Some(id) = contact else { return false };
                 self.pick_and_send(id, shift, window, cx);
             }
-            ("n", false) => self.go(Page::AddContact, cx),
-            (",", false) => self.go(Page::Settings, cx),
+            ("n", false) => self.open_pairing(window, cx),
+            (",", false) => self.open_settings(window, cx),
             ("f", false) => {
                 self.go(Page::History, cx);
                 self.history_search.update(cx, |i, cx| i.focus(window, cx));
@@ -692,27 +780,38 @@ impl GigapairApp {
         true
     }
 
-    /// "Connect" on the Add contact page (or Enter in the code field).
+    /// "Connect" on the Add contact page (or Enter in the code field). A
+    /// problem is shown under the field, where the user is looking.
     fn join_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let code = self.code_input.read(cx).value().to_string();
         if code.trim().is_empty() {
             return;
         }
-        self.call(
-            Request::PairJoin { code },
-            window,
-            cx,
-            |app, r, window, cx| {
-                if let Response::PendingPair(p) = r {
-                    app.ensure_name_input(&p, window, cx);
-                    app.pending_pairs.retain(|x| x.id != p.id);
-                    app.pending_pairs.push(p);
-                    app.code_input
-                        .update(cx, |i, cx| i.set_value("", window, cx));
-                    cx.notify();
+        self.code_error = None;
+        let rx = self.backend.call(Request::PairJoin { code });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = rx
+                .await
+                .unwrap_or_else(|_| Err("the service connection was lost".into()));
+            let _ = this.update_in(cx, |app, window, cx| {
+                match result {
+                    Ok(Response::PendingPair(p)) => {
+                        app.ensure_name_input(&p, window, cx);
+                        app.pending_pairs.retain(|x| x.id != p.id);
+                        app.pending_pairs.push(p);
+                        app.code_input
+                            .update(cx, |i, cx| i.set_value("", window, cx));
+                    }
+                    Ok(other) => app.code_error = Some(format!("Unexpected reply: {other:?}")),
+                    Err(msg) => {
+                        tracing::warn!("pairing failed: {msg}");
+                        app.code_error = Some(s::sentence(&msg));
+                    }
                 }
-            },
-        );
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// "Words match, pair" (or Enter in the name field).
@@ -765,15 +864,46 @@ impl GigapairApp {
         );
     }
 
-    /// Saves a setting typed in a field (button or Enter) and says so.
-    fn save_input(
+    fn save_device_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.device_input.read(cx).value().trim().to_string();
+        let current = self.status.as_ref().map(|st| st.device_name.clone());
+        if current.is_some_and(|c| c != value) {
+            self.save_setting("device_name", value, window, cx);
+        }
+    }
+
+    fn save_relay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.relay_input.read(cx).value().trim().to_string();
+        if value != self.config_str("relay_url") {
+            self.save_setting("relay_url", value, window, cx);
+        }
+    }
+
+    fn save_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.limit_input.read(cx).value().trim().to_string();
+        let current = self.config_str("upload_limit_kib");
+        if typed == limit_from_kib(&current) {
+            return;
+        }
+        match limit_to_kib(&typed) {
+            Some(kib) => self.save_setting("upload_limit_kib", kib, window, cx),
+            None => {
+                self.limit_input.update(cx, |i, cx| {
+                    i.set_value(limit_from_kib(&current), window, cx)
+                });
+                self.notify_error(s::BAD_LIMIT.into(), window, cx);
+            }
+        }
+    }
+
+    /// Saves a setting typed in a field and says so.
+    fn save_setting(
         &mut self,
         key: &'static str,
-        input: Entity<InputState>,
+        value: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let value = input.read(cx).value().to_string();
         self.call(
             Request::ConfigSet {
                 key: key.to_owned(),
@@ -795,11 +925,7 @@ impl GigapairApp {
         self.history
             .iter()
             .filter(|t| self.history_dir.is_none_or(|d| t.direction == d))
-            .filter(|t| match self.history_outcome {
-                Outcome::All => true,
-                Outcome::Completed => t.status == TransferStatus::Completed,
-                Outcome::Problems => t.status != TransferStatus::Completed,
-            })
+            .filter(|t| !self.history_problems || t.status != TransferStatus::Completed)
             .filter(|t| {
                 query.is_empty()
                     || t.label.to_lowercase().contains(&query)
@@ -811,7 +937,7 @@ impl GigapairApp {
 
     fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history_dir = None;
-        self.history_outcome = Outcome::All;
+        self.history_problems = false;
         self.history_search
             .update(cx, |i, cx| i.set_value("", window, cx));
         cx.notify();
@@ -969,7 +1095,7 @@ impl GigapairApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.))
                                     .text_color(p.ink_3)
                                     .truncate()
                                     .child(
@@ -997,6 +1123,7 @@ impl GigapairApp {
             let selected = self.page == Page::Contact(c.node_id.clone());
             let id = c.node_id.clone();
             let drop_id = c.node_id.clone();
+            let (line, percent) = self.contact_line(c);
             let pending = self
                 .transfers
                 .iter()
@@ -1022,19 +1149,47 @@ impl GigapairApp {
                     h_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(6.))
-                        .items_baseline()
-                        .child(div().truncate().child(c.name.clone()))
+                        .gap(px(8.))
+                        .items_start()
+                        .child(online_dot(c.online, &p).mt(px(5.)))
                         .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.5))
-                                .text_color(p.ink_3)
-                                .child(if c.online {
-                                    s::ONLINE_SHORT
-                                } else {
-                                    s::OFFLINE_SHORT
-                                }),
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(c.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(p.ink_3)
+                                        .font_features(tabular())
+                                        .child(line),
+                                )
+                                .children(percent.map(|(percent, live)| {
+                                    div()
+                                        .mt(px(3.))
+                                        .h(px(3.))
+                                        .w_full()
+                                        .rounded(px(1.5))
+                                        .bg(p.cell_empty)
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .rounded(px(1.5))
+                                                .w(relative((percent / 100.) as f32))
+                                                .bg(if live {
+                                                    p.signal
+                                                } else {
+                                                    p.signal.opacity(0.45)
+                                                }),
+                                        )
+                                })),
                         ),
                 )
                 .when(pending > 0, |d| {
@@ -1089,7 +1244,11 @@ impl GigapairApp {
                         .shadow(false),
                 )
                 .when(active, |b| b.border_1().border_color(p.line))
-                .on_click(cx.listener(move |app, _, _, cx| app.go(page.clone(), cx)))
+                .on_click(cx.listener(move |app, _, window, cx| match page {
+                    Page::AddContact => app.open_pairing(window, cx),
+                    Page::Settings => app.open_settings(window, cx),
+                    _ => app.go(page.clone(), cx),
+                }))
         };
 
         col = col
@@ -1127,7 +1286,7 @@ impl GigapairApp {
                     .px(px(6.))
                     .border_t_1()
                     .border_color(p.line)
-                    .text_size(px(11.5))
+                    .text_size(px(12.))
                     .text_color(p.ink_2)
                     .child(glyph(style::icon::AWAKE, 13., p.ink_2))
                     .child(text(s::KEEPING_AWAKE)),
@@ -1136,197 +1295,283 @@ impl GigapairApp {
         col
     }
 
-    /// The actions a transfer offers, in every list it appears in.
-    fn transfer_actions(&self, t: &TransferInfo, cx: &mut Context<Self>) -> Div {
-        let id = t.id.clone();
-        let mut buttons = h_flex().gap(px(2.)).justify_end();
-        if t.status == TransferStatus::PendingAccept {
-            return buttons;
-        }
-        if !t.status.is_terminal() {
-            let (a, b) = (id.clone(), id.clone());
-            let paused = t.status == TransferStatus::Paused;
-            return buttons
-                .child(
-                    Button::new(SharedString::from(format!("pause-{id}")))
-                        .label(if paused { s::RESUME } else { s::PAUSE })
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            let req = if paused {
-                                Request::Resume { id: a.clone() }
-                            } else {
-                                Request::Pause { id: a.clone() }
-                            };
-                            app.act(req, window, cx)
-                        })),
+    /// What a contact is up to, for the sidebar: its transfer, or whether
+    /// it's online; and the progress (percent, moving now) if there is one.
+    fn contact_line(&self, c: &Contact) -> (String, Option<(f64, bool)>) {
+        let list: Vec<&TransferInfo> = self
+            .transfers
+            .iter()
+            .filter(|t| t.peer_id == c.node_id)
+            .filter(|t| {
+                matches!(
+                    t.status,
+                    TransferStatus::Transferring | TransferStatus::Paused | TransferStatus::Queued
                 )
-                .child(
-                    Button::new(SharedString::from(format!("cancel-{id}")))
-                        .label(s::CANCEL)
-                        .ghost()
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.act(Request::Cancel { id: b.clone() }, window, cx)
-                        })),
-                );
-        }
-        // A receiver that got nothing has nothing to show.
-        if t.direction == Direction::Send || t.done_bytes > 0 {
-            let shown = t.clone();
-            buttons = buttons.child(
-                Button::new(SharedString::from(format!("show-{id}")))
-                    .label(s::SHOW_IN_FOLDER)
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.show_in_folder(&shown, window, cx)
-                    })),
-            );
-        }
-        let retryable = match t.direction {
-            Direction::Send => t.status != TransferStatus::Completed,
-            Direction::Receive => t.status == TransferStatus::Failed,
+            })
+            .collect();
+        let idle = if c.online { s::ONLINE } else { s::OFFLINE };
+        // One moving right now says more than one that waits.
+        let Some(first) = list
+            .iter()
+            .find(|t| t.status == TransferStatus::Transferring)
+            .or(list.first())
+        else {
+            return (idle.to_owned(), None);
         };
-        if retryable {
-            let a = id.clone();
-            buttons = buttons.child(
-                Button::new(SharedString::from(format!("retry-{id}")))
-                    .label(s::RETRY)
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.act(Request::Retry { id: a.clone() }, window, cx)
-                    })),
-            );
-        }
-        buttons
+        let total: u64 = list.iter().map(|t| t.total_bytes).sum();
+        let done: u64 = list.iter().map(|t| t.done_bytes.min(t.total_bytes)).sum();
+        let percent = if total == 0 {
+            0.
+        } else {
+            done as f64 * 100. / total as f64
+        };
+        let live = first.status == TransferStatus::Transferring;
+        let line = match (first.status, first.eta_secs) {
+            (TransferStatus::Transferring, Some(eta)) if list.len() == 1 => {
+                s::moving_line(first.direction, &s::time_left(&format_duration(eta)))
+            }
+            (TransferStatus::Transferring, _) => {
+                s::moving_line(first.direction, &format!("{}%", percent.floor()))
+            }
+            (status, _) if c.online => format!("{}, {}%", status.label(), percent.floor()),
+            _ => format!("{idle}, {}%", percent.floor()),
+        };
+        (line, Some((percent, live)))
     }
 
-    /// One unfinished transfer: name and connection, the strip of verified
-    /// blocks, percentage, amount, speed and time left, actions.
+    /// Pause (or resume) and cancel. Cancelling asks first when it throws
+    /// away data that already arrived.
+    fn transfer_actions(&self, t: &TransferInfo, cx: &mut Context<Self>) -> Div {
+        let id = t.id.clone();
+        let (a, b) = (id.clone(), id.clone());
+        let paused = t.status == TransferStatus::Paused;
+        let loses_data = loses_data(t);
+        h_flex()
+            .flex_shrink_0()
+            .gap(px(4.))
+            .child(
+                Button::new(SharedString::from(format!("pause-{id}")))
+                    .label(if paused { s::RESUME } else { s::PAUSE })
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        let req = if paused {
+                            Request::Resume { id: a.clone() }
+                        } else {
+                            Request::Pause { id: a.clone() }
+                        };
+                        app.act(req, window, cx)
+                    })),
+            )
+            .child(
+                Button::new(SharedString::from(format!("cancel-{id}")))
+                    .label(s::CANCEL)
+                    .ghost()
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        if loses_data {
+                            app.cancel_asked = Some(b.clone());
+                            cx.notify();
+                        } else {
+                            app.act(Request::Cancel { id: b.clone() }, window, cx)
+                        }
+                    })),
+            )
+    }
+
+    /// The one thing to do with a finished transfer: get it moving again if
+    /// it didn't arrive, or see it.
+    fn history_action(&self, t: &TransferInfo, cx: &mut Context<Self>) -> Option<Button> {
+        let id = t.id.clone();
+        let retry = match t.direction {
+            Direction::Send if t.status != TransferStatus::Completed => Some(s::SEND_AGAIN),
+            Direction::Receive if t.status == TransferStatus::Failed => Some(s::RETRY),
+            _ => None,
+        };
+        if let Some(label) = retry {
+            return Some(
+                Button::new(SharedString::from(format!("retry-{id}")))
+                    .label(label)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.act(Request::Retry { id: id.clone() }, window, cx)
+                    })),
+            );
+        }
+        if t.status != TransferStatus::Completed {
+            return None;
+        }
+        let shown = t.clone();
+        Some(
+            Button::new(SharedString::from(format!("show-{id}")))
+                .label(s::SHOW_IN_FOLDER)
+                .on_click(
+                    cx.listener(move |app, _, window, cx| app.show_in_folder(&shown, window, cx)),
+                ),
+        )
+    }
+
+    /// One unfinished transfer: name and connection, the last minute's
+    /// speed, the strip of verified blocks, and the figures.
     fn render_transfer(&self, t: &TransferInfo, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
         let status = t.status;
         let waiting = status == TransferStatus::WaitingAccept;
+        let moving = status == TransferStatus::Transferring;
         let mode = match status {
             TransferStatus::Transferring => Some(StripMode::Live),
             TransferStatus::Paused | TransferStatus::Queued => Some(StripMode::Still),
             TransferStatus::Preparing | TransferStatus::Verifying => Some(StripMode::Hashing),
             _ => None,
         };
-        let percent = t.percent();
+        let id = t.id.as_str();
+        let per_second = |n: u64| format!("{}/s", format_bytes(n));
 
-        let rate =
-            if status == TransferStatus::Transferring && t.speed_bps > 0 {
+        let head = h_flex()
+            .gap(px(12.))
+            .items_start()
+            .child(dir_glyph(t.direction, 18., p.ink, &p).mt(px(1.)))
+            .child(wrapping_row(
                 v_flex()
-                    .items_end()
-                    .text_size(px(12.))
-                    .line_height(px(15.))
+                    .gap(px(3.))
                     .child(
                         div()
-                            .text_color(p.ink)
+                            .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .font_features(tabular())
-                            .child(selectable(
-                                format!("speed-{}", t.id),
-                                format!("{}/s", format_bytes(t.speed_bps)),
-                            )),
+                            .text_color(if waiting { p.ink_2 } else { p.ink })
+                            .child(selectable(format!("label-{id}"), t.label.clone())),
                     )
-                    .when_some(t.eta_secs, |d, eta| {
-                        d.child(div().text_color(p.ink_2).font_features(tabular()).child(
-                            selectable(
-                                format!("eta-{}", t.id),
-                                s::time_left(&format_duration(eta)),
-                            ),
-                        ))
-                    })
-            } else {
-                v_flex().items_end().child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(p.ink_2)
-                        .text_right()
-                        .child(selectable(format!("status-{}", t.id), status.label())),
-                )
-            };
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .min_w_0()
+                            .flex_wrap()
+                            .text_size(px(12.))
+                            .text_color(p.ink_2)
+                            .child(div().flex_shrink_0().child(s::files(t.file_count)))
+                            .children(t.conn.as_ref().map(|c| conn_tag(id, c, &p))),
+                    ),
+                [self.transfer_actions(t, cx)],
+            ));
 
-        let (big, small) = if mode.is_some() && status != TransferStatus::Preparing {
-            amount_parts(Some(t.done_bytes), t.total_bytes)
+        // The headline: time left while moving, otherwise what it waits for.
+        let headline = match t.eta_secs.filter(|_| moving) {
+            Some(eta) => s::time_left(&format_duration(eta)),
+            None if moving && t.speed_bps == 0 && !t.speed_samples.is_empty() => {
+                s::NO_DATA.to_owned()
+            }
+            None if moving => s::ESTIMATING.to_owned(),
+            None => status.label().to_owned(),
+        };
+        let mut figures = h_flex()
+            .flex_wrap()
+            .items_end()
+            .gap_x(px(24.))
+            .gap_y(px(8.))
+            .child(
+                div()
+                    .min_w(px(150.))
+                    .font_family(style::FONT_WIDE)
+                    .text_size(px(17.))
+                    .line_height(px(22.))
+                    .font_features(tabular())
+                    .child(selectable(format!("headline-{id}"), headline)),
+            );
+        if moving {
+            figures = figures.child(figure(
+                format!("now-{id}"),
+                s::SPEED_NOW,
+                per_second(t.speed_bps),
+                &p,
+            ));
+        }
+        if status != TransferStatus::Preparing
+            && let Some(st) = &t.stats
+        {
+            figures = figures
+                .child(figure(
+                    format!("avg-{id}"),
+                    s::SPEED_AVERAGE,
+                    per_second(st.avg_bps),
+                    &p,
+                ))
+                .child(figure(
+                    format!("peak-{id}"),
+                    s::SPEED_PEAK,
+                    per_second(st.peak_bps),
+                    &p,
+                ));
+        }
+        let (label, value) = if mode.is_some() && status != TransferStatus::Preparing {
+            let (done, of) = amount_parts(Some(t.done_bytes), t.total_bytes);
+            (
+                match t.direction {
+                    Direction::Send => s::FILTER_SENT,
+                    Direction::Receive => s::FILTER_RECEIVED,
+                },
+                format!("{done} {of}, {}%", t.percent().floor()),
+            )
+        } else if mode.is_some() {
+            (s::CHECKED, format!("{}%", t.percent().floor()))
         } else {
-            amount_parts(None, t.total_bytes)
+            (s::SIZE, format_bytes(t.total_bytes))
+        };
+        figures =
+            figures
+                .child(div().flex_1())
+                .child(figure(format!("done-{id}"), label, value, &p));
+
+        let hint = t
+            .conn
+            .as_ref()
+            .filter(|c| c.kind == ConnKind::Relay && c.same_network)
+            .map(|_| same_network_hint(&t.peer_name));
+        let line = |key: &str, color: Hsla, content: String| {
+            div()
+                .text_size(px(12.))
+                .text_color(color)
+                .child(selectable(format!("{key}-{id}"), content))
         };
 
-        let row = wrapping_row(
-            v_flex()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if waiting { p.ink_2 } else { p.ink })
-                        .child(selectable(format!("label-{}", t.id), t.label.clone())),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(8.))
-                        .min_w_0()
-                        .flex_wrap()
-                        .text_size(px(12.))
-                        .text_color(p.ink_3)
-                        .child(div().flex_shrink_0().child(s::files(t.file_count)))
-                        .children(t.conn.as_ref().map(|c| conn_tag(&t.id, c, &p))),
-                )
-                .children(
-                    t.conn
-                        .as_ref()
-                        .filter(|c| c.kind == ConnKind::Relay && c.same_network)
-                        .map(|_| {
-                            div()
-                                .text_size(px(12.))
-                                .text_color(p.ink_2)
-                                .child(selectable(
-                                    format!("hint-{}", t.id),
-                                    same_network_hint(&t.peer_name),
-                                ))
-                        }),
-                ),
-            [
-                div()
-                    .w(px(150.))
-                    .flex_shrink_0()
-                    .when_some(mode, |d, mode| d.child(strip(percent, mode, &p))),
-                div()
-                    .w(px(34.))
-                    .flex_shrink_0()
-                    .text_right()
-                    .text_size(px(12.))
-                    .text_color(p.ink_2)
-                    .font_features(tabular())
-                    .when(mode.is_some(), |d| {
-                        d.child(selectable(
-                            format!("percent-{}", t.id),
-                            format!("{}%", percent.floor()),
-                        ))
-                    }),
-                div()
-                    .w(px(112.))
-                    .flex_shrink_0()
-                    .child(amount(&t.id, big, small, &p)),
-                div().w(px(74.)).flex_shrink_0().child(rate),
-                div()
-                    .w(px(132.))
-                    .flex_shrink_0()
-                    .child(self.transfer_actions(t, cx)),
-            ],
-        );
-
         v_flex()
-            .py(px(8.))
-            .px(px(2.))
-            .gap(px(4.))
-            .border_t_1()
+            .gap(px(10.))
+            .p(px(14.))
+            .rounded(px(8.))
+            .bg(p.surface)
+            .border_1()
             .border_color(p.line)
-            .child(row)
-            .when_some(t.note.clone(), |d, note| {
-                d.child(div().text_size(px(12.)).text_color(p.ink_2).child(note))
+            .child(head)
+            .when(moving && t.speed_samples.len() > 1, |d| {
+                d.child(speed_graph(&t.speed_samples, &p))
             })
-            .when_some(t.error.clone(), |d, err| {
-                d.child(div().text_size(px(12.)).text_color(p.danger).child(err))
+            .when_some(mode, |d, mode| d.child(strip(t.percent(), mode, &p)))
+            .child(figures)
+            .when_some(hint, |d, hint| d.child(line("hint", p.ink_2, hint)))
+            .when_some(t.note.clone(), |d, n| d.child(line("note", p.ink_2, n)))
+            .when_some(t.error.clone(), |d, e| d.child(line("error", p.danger, e)))
+            .when(self.cancel_asked.as_deref() == Some(id), |d| {
+                d.child(self.render_cancel_question(t, cx))
             })
             .into_any_element()
+    }
+
+    /// Under a transfer after "Cancel": what would be lost.
+    fn render_cancel_question(&self, t: &TransferInfo, cx: &mut Context<Self>) -> Div {
+        let id = t.id.clone();
+        question(
+            s::CANCEL_TITLE.to_owned(),
+            s::cancel_text(t.direction, &t.peer_name, t.done_bytes),
+            Button::new("cancel-keep")
+                .label(s::KEEP_GOING)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.cancel_asked = None;
+                    cx.notify();
+                })),
+            Button::new("cancel-confirm")
+                .label(s::CANCEL_CONFIRM)
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.cancel_asked = None;
+                    app.act(Request::Cancel { id: id.clone() }, window, cx);
+                    cx.notify();
+                })),
+            &Palette::get(cx),
+        )
     }
 
     /// An incoming request, on the inverted band: the one thing on the page
@@ -1425,24 +1670,23 @@ impl GigapairApp {
             .into_any_element()
     }
 
-    /// Requests on bands, then unfinished transfers grouped by direction and
-    /// contact; the open contact's groups come first.
-    fn render_queue(&self, open: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::get(cx);
-        let mut col = v_flex().gap(px(10.));
-
+    /// Incoming requests, above whatever page is open: they wait for an
+    /// answer.
+    fn render_requests(&self, cx: &mut Context<Self>) -> Option<Div> {
         let requests: Vec<_> = self
             .transfers
             .iter()
             .filter(|t| t.status == TransferStatus::PendingAccept)
-            .cloned()
+            .map(|t| self.render_request(t, cx))
             .collect();
-        if !requests.is_empty() {
-            col = col.child(small_label(s::INCOMING, &p).mt(px(8.)));
-            for t in &requests {
-                col = col.child(self.render_request(t, cx));
-            }
-        }
+        (!requests.is_empty()).then(|| v_flex().gap(px(6.)).children(requests))
+    }
+
+    /// Unfinished transfers grouped by direction and
+    /// contact; the open contact's groups come first.
+    fn render_queue(&self, open: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::get(cx);
+        let mut col = v_flex().gap(px(10.));
 
         let mut groups: Vec<((bool, Direction, String), Vec<TransferInfo>)> = Vec::new();
         for t in self
@@ -1464,7 +1708,7 @@ impl GigapairApp {
             ))
         });
 
-        if requests.is_empty() && groups.is_empty() {
+        if groups.is_empty() {
             let name = self
                 .contacts
                 .iter()
@@ -1485,7 +1729,7 @@ impl GigapairApp {
                 Direction::Send => s::sending_to(&peer),
                 Direction::Receive => s::receiving_from(&peer),
             };
-            let mut rows = v_flex().border_b_1().border_color(p.line);
+            let mut rows = v_flex().gap(px(8.));
             for t in &list {
                 rows = rows.child(self.render_transfer(t, cx));
             }
@@ -1516,49 +1760,11 @@ impl GigapairApp {
         };
         let p = Palette::get(cx);
         let (id_files, id_folder) = (c.node_id.clone(), c.node_id.clone());
-        let id_trust = c.node_id.clone();
-        let id_remove = c.node_id.clone();
-        let removed_name = c.name.clone();
-        let current_name = c.name.clone();
-        let armed = self.remove_armed;
 
-        let remove = Button::new("remove-contact")
-            .label(if armed { s::REMOVE_CONFIRM } else { s::REMOVE })
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .color(gpui_kit::transparent_black())
-                    .foreground(p.danger)
-                    .hover(p.danger.opacity(0.1))
-                    .active(p.danger.opacity(0.18))
-                    .shadow(false),
-            )
-            .on_click(cx.listener(move |app, _, window, cx| {
-                if app.remove_armed {
-                    app.remove_armed = false;
-                    let name = removed_name.clone();
-                    app.call(
-                        Request::ContactRemove {
-                            contact: id_remove.clone(),
-                        },
-                        window,
-                        cx,
-                        move |_, _, window, cx| {
-                            window.push_notification(
-                                Notification::success(s::contact_removed(&name)),
-                                cx,
-                            )
-                        },
-                    );
-                } else {
-                    app.remove_armed = true;
-                }
-                cx.notify();
-            }));
-
-        let rename: AnyElement = if self.renaming {
+        let title: AnyElement = if self.renaming {
             h_flex()
                 .gap(px(6.))
-                .child(div().w(px(170.)).child(Input::new(&self.rename_input)))
+                .child(div().w(px(220.)).child(Input::new(&self.rename_input)))
                 .child(
                     Button::new("rename-save")
                         .label(s::SAVE)
@@ -1575,49 +1781,64 @@ impl GigapairApp {
                 )
                 .into_any_element()
         } else {
-            Button::new("rename")
-                .label(s::RENAME)
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    let name = current_name.clone();
-                    app.rename_input.update(cx, |i, cx| {
-                        i.set_value(name, window, cx);
-                        i.focus(window, cx);
-                    });
-                    app.renaming = true;
-                    cx.notify();
-                }))
-                .into_any_element()
+            page_title(&c.name, &p).into_any_element()
         };
+        let state = if c.online { s::ONLINE } else { s::OFFLINE };
+        let head = h_flex()
+            .gap(px(12.))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_x(px(12.))
+                    .gap_y(px(2.))
+                    .child(title)
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .text_color(p.ink_2)
+                            .child(online_dot(c.online, &p))
+                            .child(text(state))
+                            .when(c.auto_accept, |d| d.child(text(s::AUTO_ACCEPT_ON))),
+                    ),
+            )
+            .child(self.contact_menu(&c, cx));
 
         let drop_zone = h_flex()
             .id("drop-zone")
             .gap(px(14.))
-            .px(px(12.))
-            .py(px(10.))
+            .px(px(18.))
+            .py(px(18.))
             .rounded(px(8.))
             .border(px(1.5))
             .border_dashed()
-            .border_color(p.line)
+            .border_color(p.ink_3)
             .bg(p.surface)
             // The drop itself is handled by the whole page (`render`).
             .drag_over::<ExternalPaths>(|style, _, _, cx| {
                 let p = Palette::get(cx);
                 style.bg(p.signal.opacity(0.1)).border_color(p.ink)
             })
-            .child(
-                h_flex()
-                    .gap(px(3.))
-                    .flex_shrink_0()
-                    .children((0..6).map(|_| glyph(style::icon::CELL, 12., p.ink_3))),
-            )
+            .child(dir_glyph(Direction::Send, 32., p.ink, &p))
             .child(wrapping_row(
                 v_flex()
                     .gap(px(2.))
                     .child(
                         div()
+                            .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(selectable("drop-hint", s::drop_hint(&c.name))),
+                            .child(text(s::DROP_TITLE)),
                     )
+                    .when(c.online, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.ink_2)
+                                .child(selectable("drop-hint", s::drop_hint(&c.name))),
+                        )
+                    })
                     .when(!c.online, |d| {
                         d.child(
                             div()
@@ -1630,75 +1851,133 @@ impl GigapairApp {
                     .flex_wrap()
                     .gap(px(6.))
                     .child(
-                        Button::new("choose-files")
-                            .label(s::CHOOSE_FILES)
-                            .tooltip(s::key("O"))
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.pick_and_send(id_files.clone(), false, window, cx)
-                            })),
-                    )
-                    .child(
                         Button::new("choose-folder")
                             .label(s::CHOOSE_FOLDER)
                             .tooltip(s::key_shift("O"))
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.pick_and_send(id_folder.clone(), true, window, cx)
                             })),
+                    )
+                    .child(
+                        Button::new("choose-files")
+                            .label(s::CHOOSE_FILES)
+                            .primary()
+                            .tooltip(s::key("O"))
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.pick_and_send(id_files.clone(), false, window, cx)
+                            })),
                     )],
             ));
 
-        // Top-aligned: a wrapped id would otherwise put "Offline" beside
-        // its last line.
-        let meta = h_flex()
-            .gap(px(10.))
-            .min_w_0()
-            .items_start()
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(12.))
-                    .text_color(p.ink_2)
-                    .child(text(if c.online { s::ONLINE } else { s::OFFLINE })),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .text_size(px(11.5))
-                    .text_color(p.ink_3)
-                    .child(selectable("contact-node-id", c.node_id.clone())),
-            );
-
         v_flex()
-            .gap(px(10.))
-            .child(page_head(
-                &s::send_to(&c.name),
-                Some(meta.into_any_element()),
-                Some(remove.into_any_element()),
-                &p,
-            ))
-            .child(wrapping_row(
-                div().child(
-                    Switch::new("auto-accept")
-                        .checked(c.auto_accept)
-                        .small()
-                        .label(s::AUTO_ACCEPT_LABEL)
-                        .on_click(cx.listener(move |app, on: &bool, window, cx| {
-                            app.act(
-                                Request::ContactTrust {
-                                    contact: id_trust.clone(),
-                                    auto_accept: *on,
-                                },
-                                window,
-                                cx,
-                            )
-                        })),
-                ),
-                [div().child(rename)],
-            ))
+            .gap(px(12.))
+            .child(head)
+            .when(self.remove_armed, |d| {
+                d.child(self.render_remove_question(&c, cx))
+            })
             .child(drop_zone)
             .child(self.render_queue(node_id, cx))
             .child(self.render_recent(&c, cx))
             .into_any_element()
+    }
+
+    /// "Manage contact": what is needed once in a while.
+    fn contact_menu(&self, c: &Contact, cx: &mut Context<Self>) -> impl IntoElement {
+        let (app, c) = (cx.entity(), c.clone());
+        Button::new("manage-contact")
+            .label(s::MANAGE_CONTACT)
+            .dropdown_caret(true)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let (rename, trust, remove) = (app.clone(), app.clone(), app.clone());
+                let (name, id, node, auto) = (
+                    c.name.clone(),
+                    c.node_id.clone(),
+                    c.node_id.clone(),
+                    c.auto_accept,
+                );
+                menu.item(
+                    PopupMenuItem::new(s::RENAME).on_click(move |_, window, cx| {
+                        rename.update(cx, |app, cx| {
+                            app.rename_input.update(cx, |i, cx| {
+                                i.set_value(name.clone(), window, cx);
+                                i.focus(window, cx);
+                            });
+                            app.renaming = true;
+                            cx.notify();
+                        })
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(s::AUTO_ACCEPT_LABEL)
+                        .checked(auto)
+                        .on_click(move |_, window, cx| {
+                            trust.update(cx, |app, cx| {
+                                app.act(
+                                    Request::ContactTrust {
+                                        contact: id.clone(),
+                                        auto_accept: !auto,
+                                    },
+                                    window,
+                                    cx,
+                                )
+                            })
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(s::COPY_ID).on_click(move |_, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(node.clone()));
+                        window.push_notification(Notification::success(s::ID_COPIED), cx);
+                    }),
+                )
+                .separator()
+                .item(PopupMenuItem::new(s::REMOVE).on_click(move |_, _, cx| {
+                    remove.update(cx, |app, cx| {
+                        app.remove_armed = true;
+                        cx.notify();
+                    })
+                }))
+            })
+    }
+
+    fn render_remove_question(&self, c: &Contact, cx: &mut Context<Self>) -> Div {
+        let (id, name) = (c.node_id.clone(), c.name.clone());
+        let p = Palette::get(cx);
+        question(
+            s::remove_title(&c.name),
+            s::REMOVE_TEXT.to_owned(),
+            Button::new("remove-keep")
+                .label(s::KEEP_CONTACT)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.remove_armed = false;
+                    cx.notify();
+                })),
+            Button::new("remove-confirm")
+                .label(s::REMOVE_CONFIRM)
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.remove_armed = false;
+                    let name = name.clone();
+                    app.call(
+                        Request::ContactRemove {
+                            contact: id.clone(),
+                        },
+                        window,
+                        cx,
+                        move |_, _, window, cx| {
+                            window.push_notification(
+                                Notification::success(s::contact_removed(&name)),
+                                cx,
+                            )
+                        },
+                    );
+                    cx.notify();
+                })),
+            &p,
+        )
+        .p(px(14.))
+        .rounded(px(8.))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.line)
     }
 
     /// The last few finished transfers with this contact.
@@ -1819,108 +2098,179 @@ impl GigapairApp {
 
     fn render_add_contact(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
-        let mut col =
-            v_flex()
-                .gap(px(14.))
-                .max_w(px(640.))
-                .child(page_head(s::ADD_CONTACT, None, None, &p));
-        for pp in self.pending_pairs.clone() {
-            col = col.child(self.render_pair_confirm(&pp, cx));
+        let mut col = v_flex()
+            .gap(px(14.))
+            .max_w(px(720.))
+            .child(page_title(s::PAIR_TITLE, &p));
+        if !self.pending_pairs.is_empty() {
+            // The only thing to do now; the rest would distract.
+            for pp in self.pending_pairs.clone() {
+                col = col.child(self.render_pair_confirm(&pp, cx));
+            }
+            return col.into_any_element();
         }
+        let have = self.have_code;
+        col = col
+            .child(div().text_color(p.ink_2).child(text(s::PAIR_INTRO)))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .child(
+                        choice_card("pair-start", s::PAIR_START, s::PAIR_START_TEXT, !have, &p)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.have_code = false;
+                                app.ensure_pair_code(window, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        choice_card("pair-have", s::PAIR_HAVE, s::PAIR_HAVE_TEXT, have, &p)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.have_code = true;
+                                app.code_input.update(cx, |i, cx| i.focus(window, cx));
+                                cx.notify();
+                            })),
+                    ),
+            );
+        let steps = if have {
+            self.render_use_code(&p, cx)
+        } else {
+            self.render_share_code(&p, cx)
+        };
+        col.child(
+            steps
+                .gap(px(20.))
+                .p(px(18.))
+                .rounded(px(8.))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.line),
+        )
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(p.ink_2)
+                .child(text(s::PAIR_BOTH)),
+        )
+        .into_any_element()
+    }
 
-        // Share our code.
-        let mut share = section(s::SHARE_CODE_TITLE, s::SHARE_CODE_TEXT, &p);
-        let create = Button::new("create-code")
-            .label(if self.pair_code.is_some() {
-                s::NEW_CODE
-            } else {
-                s::CREATE_CODE
-            })
-            .primary()
-            .on_click(cx.listener(|app, _, window, cx| {
-                app.call(Request::PairCreate, window, cx, |app, r, _, cx| {
-                    if let Response::PairCode { code, expires_at } = r {
-                        app.pair_code = Some((code, expires_at));
-                        cx.notify();
-                    }
-                })
-            }));
-        share = share.child(h_flex().child(create));
-        if let Some((code, expires_at)) = self.pair_code.clone() {
-            let left = expires_at - now_secs();
-            if left <= 0 {
-                self.pair_code = None;
-            } else {
-                let copy_code = code.clone();
-                share = share.child(
-                    h_flex()
-                        .gap(px(14.))
-                        .items_start()
-                        .children(qr::qr(&code))
-                        .child(
-                            v_flex()
-                                .gap(px(8.))
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    // Groups separated by spaces so the code
-                                    // wraps; it is parsed either way.
-                                    div()
-                                        .p(px(8.))
-                                        .rounded(px(6.))
-                                        .bg(p.sunken)
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .text_size(px(12.))
-                                        .child(text(code.replace('-', " "))),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap(px(8.))
-                                        .child(Button::new("copy-code").label(s::COPY).on_click(
-                                            cx.listener(move |_, _, window, cx| {
+    /// Steps for the device that shows its code.
+    fn render_share_code(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let renew = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            Button::new(id)
+                .label(label)
+                .on_click(cx.listener(|app, _, window, cx| app.create_code(window, cx)))
+        };
+        let left = |at: i64| at - now_secs();
+        let code: AnyElement = match self.pair_code.clone() {
+            None => div()
+                .text_color(p.ink_2)
+                .child(text(s::LOADING))
+                .into_any_element(),
+            Some((_, at)) if left(at) <= 0 => h_flex()
+                .flex_wrap()
+                .gap(px(10.))
+                .child(text(s::CODE_EXPIRED))
+                .child(renew("create-code", s::CREATE_CODE, cx).primary())
+                .into_any_element(),
+            Some((code, at)) => {
+                let copy = code.clone();
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(14.))
+                    .items_start()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(260.))
+                            .gap(px(8.))
+                            .child(
+                                // Groups separated by spaces so the code
+                                // wraps; it is parsed either way.
+                                div()
+                                    .p(px(10.))
+                                    .rounded(px(6.))
+                                    .bg(p.sunken)
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(px(12.))
+                                    .child(text(code.replace('-', " "))),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .gap(px(8.))
+                                    .child(
+                                        Button::new("copy-code")
+                                            .label(s::COPY_CODE)
+                                            .primary()
+                                            .on_click(cx.listener(move |_, _, window, cx| {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    copy_code.clone(),
+                                                    copy.clone(),
                                                 ));
                                                 window.push_notification(
                                                     Notification::success(s::COPIED),
                                                     cx,
                                                 );
-                                            }),
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .text_color(p.ink_3)
-                                                .font_features(tabular())
-                                                .child(text(s::expires_in(left))),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(p.ink_2)
-                                        .child(text(s::WAITING_OTHER)),
-                                ),
-                        ),
-                );
+                                            })),
+                                    )
+                                    .child(renew("new-code", s::NEW_CODE, cx).ghost())
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(p.ink_2)
+                                            .font_features(tabular())
+                                            .child(selectable(
+                                                "code-expiry",
+                                                s::expires_in(left(at)),
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .children(qr::qr(&code))
+                    .into_any_element()
             }
-        }
-        col = col.child(share);
+        };
+        v_flex()
+            .child(step(1, s::STEP_COPY, code, p))
+            .child(step(2, s::STEP_PASTE, step_text(s::STEP_PASTE_TEXT, p), p))
+            .child(step(3, s::STEP_WORDS, step_text(s::STEP_WORDS_TEXT, p), p))
+    }
 
-        // Use the other device's code.
-        col = col.child(
-            section(s::USE_CODE_TITLE, s::USE_CODE_TEXT, &p).child(
+    /// Steps for the device that got a code.
+    fn render_use_code(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let field = v_flex()
+            .gap(px(6.))
+            .child(
                 h_flex()
                     .gap(px(6.))
-                    .child(div().flex_1().child(Input::new(&self.code_input)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .rounded(px(6.))
+                            .when(self.code_error.is_some(), |d| {
+                                d.border_1().border_color(p.danger)
+                            })
+                            .child(Input::new(&self.code_input)),
+                    )
                     .child(
                         Button::new("join")
                             .label(s::CONNECT)
+                            .primary()
                             .on_click(cx.listener(|app, _, window, cx| app.join_code(window, cx))),
                     ),
-            ),
-        );
-        col.into_any_element()
+            )
+            .children(self.code_error.clone().map(|e| {
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.danger)
+                    .child(selectable("code-error", e))
+            }));
+        v_flex()
+            .child(step(1, s::STEP_PASTE_HERE, field.into_any_element(), p))
+            .child(step(2, s::STEP_WORDS, step_text(s::STEP_WORDS_HERE, p), p))
     }
 
     /// One finished transfer: direction, name and contact, size, how it
@@ -1937,9 +2287,12 @@ impl GigapairApp {
                     Direction::Receive => s::REJECTED_BY_YOU.to_owned(),
                 },
                 t.error.clone(),
-                p.ink_3,
+                match t.direction {
+                    Direction::Send => p.danger,
+                    Direction::Receive => p.ink_2,
+                },
             ),
-            TransferStatus::Cancelled => (s::cancelled_at(percent), t.error.clone(), p.ink_3),
+            TransferStatus::Cancelled => (s::cancelled_at(percent), t.error.clone(), p.ink_2),
             other => (other.label().to_owned(), t.error.clone(), p.ink_2),
         };
         // "Rejected by Ana" is both the outcome and the stored reason.
@@ -1978,11 +2331,11 @@ impl GigapairApp {
             );
         let columns = [
             div()
-                .w(px(96.))
+                .w(px(84.))
                 .flex_shrink_0()
                 .child(amount(&t.id, big, small, &p)),
             v_flex()
-                .w(px(220.))
+                .w(px(168.))
                 .flex_shrink_0()
                 .text_size(px(12.))
                 .line_height(px(16.))
@@ -1998,7 +2351,15 @@ impl GigapairApp {
                             .line_clamp(2)
                             .child(selectable(format!("detail-{}", t.id), detail)),
                     )
-                }),
+                })
+                .when_some(
+                    t.stats.filter(|_| t.status == TransferStatus::Completed),
+                    |d, st| {
+                        d.child(div().text_color(p.ink_2).font_features(tabular()).child(
+                            selectable(format!("speed-{}", t.id), s::average_speed(st.avg_bps)),
+                        ))
+                    },
+                ),
             div()
                 .w(px(40.))
                 .flex_shrink_0()
@@ -2008,11 +2369,11 @@ impl GigapairApp {
                 .font_features(tabular())
                 .child(selectable(format!("when-{}", t.id), when)),
             h_flex()
-                .min_w(px(96.))
+                .w(px(172.))
                 .flex_shrink_0()
                 .gap(px(2.))
                 .justify_end()
-                .child(self.transfer_actions(t, cx))
+                .children(self.history_action(t, cx))
                 .child(
                     Button::new(SharedString::from(format!("details-{}", t.id)))
                         .label(if open { s::HIDE_DETAILS } else { s::DETAILS })
@@ -2129,6 +2490,32 @@ impl GigapairApp {
         .when_some(timing, |c, timing| {
             c.child(selectable(format!("timing-{id}"), timing))
         })
+        .when_some(t.stats, |c, st| {
+            c.child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_x(px(24.))
+                    .gap_y(px(6.))
+                    .child(figure(
+                        format!("d-avg-{id}"),
+                        s::SPEED_AVERAGE,
+                        format!("{}/s", format_bytes(st.avg_bps)),
+                        &p,
+                    ))
+                    .child(figure(
+                        format!("d-peak-{id}"),
+                        s::SPEED_PEAK,
+                        format!("{}/s", format_bytes(st.peak_bps)),
+                        &p,
+                    ))
+                    .child(figure(
+                        format!("d-time-{id}"),
+                        s::TIME_MOVING,
+                        s::short_time(st.active_ms),
+                        &p,
+                    )),
+            )
+        })
         .child(
             v_flex()
                 .gap(px(2.))
@@ -2217,22 +2604,18 @@ impl GigapairApp {
                 .into_any_element();
         }
 
-        let chip = |id: &'static str,
-                    label: &'static str,
-                    selected: bool,
-                    set: fn(&mut Self),
-                    cx: &mut Context<Self>| {
-            Button::new(id)
-                .label(label)
-                .small()
-                .when(selected, |b| b.primary())
-                .when(!selected, |b| b.ghost())
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    set(app);
-                    cx.notify();
-                }))
-        };
-        let (dir, outcome) = (self.history_dir, self.history_outcome);
+        let dir = self.history_dir;
+        let directions = [
+            ("dir-all", s::FILTER_ALL, None),
+            ("dir-sent", s::FILTER_SENT, Some(Direction::Send)),
+            ("dir-received", s::FILTER_RECEIVED, Some(Direction::Receive)),
+        ]
+        .map(|(id, label, value)| {
+            segment(id, label, dir == value, &p, cx).on_click(cx.listener(move |app, _, _, cx| {
+                app.history_dir = value;
+                cx.notify();
+            }))
+        });
         col = col.child(
             h_flex()
                 .flex_wrap()
@@ -2241,60 +2624,19 @@ impl GigapairApp {
                 .child(
                     div().w(px(260.)).child(
                         Input::new(&self.history_search)
-                            .small()
                             .cleanable(true)
                             .prefix(glyph(style::icon::SEARCH, 13., p.ink_3)),
                     ),
                 )
+                .child(segmented(&p).children(directions))
                 .child(
-                    h_flex()
-                        .gap(px(2.))
-                        .child(chip(
-                            "dir-all",
-                            s::FILTER_ALL,
-                            dir.is_none(),
-                            |a| a.history_dir = None,
-                            cx,
-                        ))
-                        .child(chip(
-                            "dir-sent",
-                            s::FILTER_SENT,
-                            dir == Some(Direction::Send),
-                            |a| a.history_dir = Some(Direction::Send),
-                            cx,
-                        ))
-                        .child(chip(
-                            "dir-received",
-                            s::FILTER_RECEIVED,
-                            dir == Some(Direction::Receive),
-                            |a| a.history_dir = Some(Direction::Receive),
-                            cx,
-                        )),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(2.))
-                        .child(chip(
-                            "outcome-all",
-                            s::FILTER_ALL,
-                            outcome == Outcome::All,
-                            |a| a.history_outcome = Outcome::All,
-                            cx,
-                        ))
-                        .child(chip(
-                            "outcome-completed",
-                            s::FILTER_COMPLETED,
-                            outcome == Outcome::Completed,
-                            |a| a.history_outcome = Outcome::Completed,
-                            cx,
-                        ))
-                        .child(chip(
-                            "outcome-problems",
-                            s::FILTER_PROBLEMS,
-                            outcome == Outcome::Problems,
-                            |a| a.history_outcome = Outcome::Problems,
-                            cx,
-                        )),
+                    Checkbox::new("only-problems")
+                        .label(s::FILTER_PROBLEMS)
+                        .checked(self.history_problems)
+                        .on_change(cx.listener(|app, on: &bool, _, cx| {
+                            app.history_problems = *on;
+                            cx.notify();
+                        })),
                 ),
         );
 
@@ -2400,134 +2742,179 @@ impl GigapairApp {
 
     fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
-        let switch = |id: &'static str,
-                      label: &'static str,
-                      key: &'static str,
-                      app: &Self,
-                      cx: &mut Context<Self>| {
-            Switch::new(id)
-                .checked(app.config_bool(key))
-                .small()
-                .label(label)
-                .on_click(cx.listener(move |app, on: &bool, window, cx| {
-                    app.set_config(key, on.to_string(), window, cx)
-                }))
-        };
-        let label = |text: &'static str| {
-            div()
-                .mt(px(6.))
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(self::text(text))
-        };
-        let note = |text: &'static str| {
-            div()
-                .text_size(px(12.))
-                .text_color(p.ink_3)
-                .child(self::text(text))
-        };
+        let tab = self.settings_tab;
+        let tabs = [
+            ("tab-general", s::TAB_GENERAL, SettingsTab::General),
+            ("tab-network", s::TAB_NETWORK, SettingsTab::Network),
+            ("tab-advanced", s::TAB_ADVANCED, SettingsTab::Advanced),
+            ("tab-about", s::TAB_ABOUT, SettingsTab::About),
+        ]
+        .map(|(id, label, value)| {
+            segment(id, label, tab == value, &p, cx).on_click(cx.listener(move |app, _, _, cx| {
+                app.settings_tab = value;
+                app.disarm();
+                cx.notify();
+            }))
+        });
+        let restart = self.restarting || self.status.as_ref().is_some_and(|st| st.restart_needed);
+        v_flex()
+            .gap(px(14.))
+            .max_w(px(720.))
+            .child(page_title(s::SETTINGS, &p))
+            .child(h_flex().child(segmented(&p).children(tabs)))
+            .when(restart, |d| d.child(self.render_restart(&p, cx)))
+            .child(match tab {
+                SettingsTab::General => self.settings_general(&p, cx),
+                SettingsTab::Network => self.settings_network(&p, cx),
+                SettingsTab::Advanced => self.settings_advanced(&p, cx),
+                SettingsTab::About => self.settings_about(&p, cx),
+            })
+            .into_any_element()
+    }
+
+    /// A changed setting waits for a restart of the service.
+    fn render_restart(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .px(px(14.))
+            .py(px(10.))
+            .rounded(px(8.))
+            .bg(p.surface)
+            .border_2()
+            .border_color(p.ink)
+            .child(wrapping_row(
+                v_flex()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text(s::RESTART_TITLE)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.ink_2)
+                            .child(text(s::RESTART_TEXT)),
+                    ),
+                [div().child(
+                    Button::new("restart-service")
+                        .label(s::RESTART_NOW)
+                        .primary()
+                        .loading(self.restarting)
+                        .disabled(self.restarting)
+                        .on_click(
+                            cx.listener(|app, _, window, cx| app.restart_service(window, cx)),
+                        ),
+                )],
+            ))
+    }
+
+    fn config_switch(&self, key: &'static str, cx: &mut Context<Self>) -> Switch {
+        Switch::new(key)
+            .checked(self.config_bool(key))
+            .on_click(cx.listener(move |app, on: &bool, window, cx| {
+                app.set_config(key, on.to_string(), window, cx)
+            }))
+    }
+
+    fn settings_general(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let download = self
             .status
             .as_ref()
             .map(|st| st.download_dir.clone())
             .unwrap_or_default();
-        let node = self
-            .status
-            .as_ref()
-            .map(|st| st.node_id.clone())
-            .unwrap_or_default();
-        let logs = self.logs_dir.clone();
-
-        v_flex()
-            .gap(px(8.))
-            .max_w(px(640.))
-            .child(page_head(s::SETTINGS, None, None, &p))
-            .child(label(s::SETTINGS_DOWNLOADS))
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .child(div().flex_1().min_w_0().child(text(download)))
-                    .child(Button::new("change-download").label(s::CHANGE).on_click(
-                        cx.listener(|app, _, window, cx| app.choose_download_dir(window, cx)),
-                    )),
-            )
-            .child(label(s::SETTINGS_DEVICE))
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .child(div().flex_1().child(Input::new(&self.device_input)))
-                    .child(
-                        Button::new("save-device")
-                            .label(s::SAVE)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.save_input("device_name", app.device_input.clone(), window, cx)
-                            })),
-                    ),
-            )
-            .child(label(s::SETTINGS_APPEARANCE))
-            .child(
-                h_flex().gap(px(6.)).children(
-                    [
-                        ("theme-system", s::THEME_SYSTEM, "system"),
-                        ("theme-light", s::THEME_LIGHT, "light"),
-                        ("theme-dark", s::THEME_DARK, "dark"),
-                    ]
-                    .map(|(id, text, value)| {
-                        let current = self.config_str("theme");
-                        let selected =
-                            current == value || (value == "system" && current.is_empty());
-                        Button::new(id)
-                            .label(text)
-                            .when(selected, |b| b.primary())
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.set_config("theme", value.to_owned(), window, cx)
-                            }))
-                    }),
-                ),
-            )
-            .child(label(s::SETTINGS_BEHAVIOUR))
-            .child(switch(
-                "sw-awake",
-                s::SETTINGS_KEEP_AWAKE,
-                "keep_awake",
-                self,
-                cx,
-            ))
-            .child(switch(
-                "sw-notify",
-                s::SETTINGS_NOTIFICATIONS,
-                "notifications",
-                self,
-                cx,
-            ))
-            .when(cx.global::<shell::Shell>().has_tray(), |el| {
-                el.child(switch(
-                    "sw-tray",
-                    s::SETTINGS_CLOSE_TO_TRAY,
-                    "close_to_tray",
-                    self,
-                    cx,
+        let current = self.config_str("theme");
+        let themes = segmented(p).children(
+            [
+                ("theme-system", s::THEME_SYSTEM, "system"),
+                ("theme-light", s::THEME_LIGHT, "light"),
+                ("theme-dark", s::THEME_DARK, "dark"),
+            ]
+            .map(|(id, label, value)| {
+                let selected = current == value || (value == "system" && current.is_empty());
+                segment(id, label, selected, p, cx).on_click(cx.listener(
+                    move |app, _, window, cx| app.set_config("theme", value.to_owned(), window, cx),
                 ))
-            })
-            .child(
+            }),
+        );
+        let you = [
+            setting(
+                s::SETTINGS_DOWNLOADS,
+                download,
+                Button::new("change-download").label(s::CHANGE).on_click(
+                    cx.listener(|app, _, window, cx| app.choose_download_dir(window, cx)),
+                ),
+            ),
+            setting(
+                s::SETTINGS_DEVICE,
+                s::SETTINGS_DEVICE_TEXT,
+                div().w(px(220.)).child(Input::new(&self.device_input)),
+            ),
+            setting(s::SETTINGS_APPEARANCE, "", themes),
+        ];
+        let mut behaviour = vec![
+            setting(
+                s::SETTINGS_KEEP_AWAKE,
+                s::SETTINGS_KEEP_AWAKE_TEXT,
+                self.config_switch("keep_awake", cx),
+            ),
+            setting(
+                s::SETTINGS_NOTIFICATIONS,
+                s::SETTINGS_NOTIFICATIONS_TEXT,
+                self.config_switch("notifications", cx),
+            ),
+            setting(
+                s::SETTINGS_START_LOGIN,
+                s::SETTINGS_START_LOGIN_TEXT,
                 Switch::new("sw-login")
                     .checked(self.start_at_login.unwrap_or(false))
                     .disabled(self.start_at_login.is_none())
-                    .small()
-                    .label(s::SETTINGS_START_LOGIN)
                     .on_click(cx.listener(|app, on: &bool, window, cx| {
                         app.toggle_start_at_login(*on, window, cx)
                     })),
-            )
-            .child(label(s::SETTINGS_NETWORK))
-            .child(switch(
-                "sw-direct",
+            ),
+        ];
+        if cx.global::<shell::Shell>().has_tray() {
+            behaviour.push(setting(
+                s::SETTINGS_CLOSE_TO_TRAY,
+                s::SETTINGS_CLOSE_TO_TRAY_TEXT,
+                self.config_switch("close_to_tray", cx),
+            ));
+        }
+        v_flex()
+            .gap(px(14.))
+            .child(setting_group(you, p))
+            .child(setting_group(behaviour, p))
+    }
+
+    fn settings_network(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let items = [
+            setting(
+                s::SETTINGS_LIMIT,
+                s::SETTINGS_LIMIT_TEXT,
+                h_flex()
+                    .gap(px(8.))
+                    .child(div().w(px(100.)).child(Input::new(&self.limit_input)))
+                    .child(text("MB/s")),
+            ),
+            setting(
                 s::SETTINGS_DIRECT_ONLY,
-                "direct_only",
-                self,
-                cx,
-            ))
-            .child(note(s::SETTINGS_DIRECT_ONLY_NOTE))
+                s::SETTINGS_DIRECT_ONLY_NOTE,
+                self.config_switch("direct_only", cx),
+            ),
+            setting(
+                s::SETTINGS_DISCOVERY,
+                s::SETTINGS_DISCOVERY_TEXT,
+                self.config_switch("discovery", cx),
+            ),
+            setting(
+                s::SETTINGS_RELAY,
+                s::SETTINGS_RELAY_TEXT,
+                div().w(px(260.)).child(Input::new(&self.relay_input)),
+            ),
+        ];
+        v_flex()
+            .gap(px(12.))
+            .child(setting_group(items, p))
             .child(
                 h_flex()
                     .id("relay-info-toggle")
@@ -2547,7 +2934,7 @@ impl GigapairApp {
                 el.child(
                     v_flex()
                         .gap(px(6.))
-                        .p(px(10.))
+                        .p(px(12.))
                         .rounded(px(8.))
                         .bg(p.surface)
                         .border_1()
@@ -2557,117 +2944,133 @@ impl GigapairApp {
                         .children(s::RELAY_INFO.iter().map(|para| div().child(text(*para)))),
                 )
             })
-            .child(switch(
-                "sw-discovery",
-                s::SETTINGS_DISCOVERY,
-                "discovery",
-                self,
-                cx,
-            ))
-            .child(label(s::SETTINGS_RELAY))
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .child(div().flex_1().child(Input::new(&self.relay_input)))
-                    .child(
-                        Button::new("save-relay")
-                            .label(s::SAVE)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.save_input("relay_url", app.relay_input.clone(), window, cx)
-                            })),
-                    ),
-            )
-            .child(label(s::SETTINGS_LIMIT))
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .child(div().w(px(160.)).child(Input::new(&self.limit_input)))
-                    .child(
-                        Button::new("save-limit")
-                            .label(s::SAVE)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.save_input(
-                                    "upload_limit_kib",
-                                    app.limit_input.clone(),
-                                    window,
-                                    cx,
-                                )
-                            })),
-                    ),
-            )
-            .child(switch(
-                "sw-verify-on-disk",
+    }
+
+    fn settings_advanced(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let items = [
+            setting(
+                s::SETTINGS_CONGESTION_LOCAL,
+                s::SETTINGS_CONGESTION_LOCAL_TEXT,
+                self.congestion_choice("cc-local", "congestion_local", cx),
+            ),
+            setting(
+                s::SETTINGS_CONGESTION_INTERNET,
+                s::SETTINGS_CONGESTION_INTERNET_TEXT,
+                self.congestion_choice("cc-internet", "congestion_internet", cx),
+            ),
+            setting(
                 s::SETTINGS_VERIFY_ON_DISK,
-                "verify_on_disk",
-                self,
-                cx,
-            ))
-            .child(note(s::SETTINGS_VERIFY_ON_DISK_NOTE))
-            .child(label(s::SETTINGS_CONGESTION_LOCAL))
-            .child(self.congestion_buttons("cc-local", "congestion_local", cx))
-            .child(label(s::SETTINGS_CONGESTION_INTERNET))
-            .child(self.congestion_buttons("cc-internet", "congestion_internet", cx))
-            .child(note(s::SETTINGS_CONGESTION_NOTE))
-            .child(note(s::RESTART_NOTE))
-            .child(label(s::SETTINGS_SHORTCUTS))
-            .child(
-                v_flex().gap(px(3.)).text_size(px(12.)).children(
-                    s::shortcuts()
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (keys, what))| {
-                            h_flex()
-                                .gap(px(10.))
-                                .items_start()
-                                .child(
-                                    div()
-                                        .w(px(130.))
-                                        .flex_shrink_0()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(selectable(format!("shortcut-{i}"), keys)),
-                                )
-                                .child(div().min_w_0().text_color(p.ink_2).child(text(what)))
-                        }),
-                ),
-            )
-            .child(label(s::SETTINGS_UPDATES))
-            .child(self.render_update_check(cx))
-            .child(note(s::UPDATES_NOTE))
-            .child(label(s::SETTINGS_LOGS))
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .child(
-                        div().flex_1().min_w_0().child(text(
-                            logs.as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default(),
-                        )),
-                    )
-                    .child(
-                        Button::new("open-logs")
-                            .label(s::OPEN)
-                            .disabled(logs.is_none())
-                            .on_click(move |_, _, cx| {
-                                if let Some(p) = &logs {
-                                    tracing::info!("opening the logs folder");
-                                    cx.open_with_system(p);
-                                }
-                            }),
-                    ),
-            )
-            .child(note(s::LOGS_NOTE))
-            .child(label(s::SETTINGS_NODE))
+                s::SETTINGS_VERIFY_ON_DISK_NOTE,
+                self.config_switch("verify_on_disk", cx),
+            ),
+        ];
+        v_flex().gap(px(10.)).child(setting_group(items, p)).child(
+            div()
+                .text_size(px(12.))
+                .text_color(p.ink_2)
+                .child(text(s::SETTINGS_CONGESTION_NOTE)),
+        )
+    }
+
+    fn settings_about(&mut self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let node = self
+            .status
+            .as_ref()
+            .map(|st| st.node_id.clone())
+            .unwrap_or_default();
+        let copied = node.clone();
+        let logs = self.logs_dir.clone();
+        let logs_text = format!(
+            "{}\n{}",
+            logs.as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            s::LOGS_NOTE
+        );
+        let items = [
+            setting(
+                s::SETTINGS_LOGS,
+                logs_text,
+                Button::new("open-logs")
+                    .label(s::OPEN)
+                    .disabled(logs.is_none())
+                    .on_click(move |_, _, cx| {
+                        if let Some(p) = &logs {
+                            tracing::info!("opening the logs folder");
+                            cx.open_with_system(p);
+                        }
+                    }),
+            ),
+            setting(
+                s::SETTINGS_NODE,
+                node,
+                Button::new("copy-node")
+                    .label(s::COPY)
+                    .on_click(move |_, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        window.push_notification(Notification::success(s::ID_COPIED), cx);
+                    }),
+            ),
+        ];
+        let shortcuts = v_flex()
+            .gap(px(5.))
+            .p(px(14.))
+            .rounded(px(8.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.line)
             .child(
                 div()
-                    .text_size(px(11.5))
-                    .text_color(p.ink_3)
-                    .child(text(node)),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text(s::SETTINGS_SHORTCUTS)),
             )
-            .child(label(s::SETTINGS_RESET))
-            .child(note(s::RESET_NOTE))
-            .child(h_flex().child(self.reset_button(cx)))
-            .into_any_element()
+            .children(
+                s::shortcuts()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (keys, what))| {
+                        h_flex()
+                            .gap(px(10.))
+                            .items_start()
+                            .text_size(px(12.))
+                            .child(
+                                div()
+                                    .w(px(130.))
+                                    .flex_shrink_0()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(selectable(format!("shortcut-{i}"), keys)),
+                            )
+                            .child(div().min_w_0().text_color(p.ink_2).child(text(what)))
+                    }),
+            );
+        v_flex()
+            .gap(px(14.))
+            .child(
+                v_flex()
+                    .gap(px(6.))
+                    .p(px(14.))
+                    .rounded(px(8.))
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.line)
+                    .child(self.render_update_check(cx))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.ink_2)
+                            .child(text(s::UPDATES_NOTE)),
+                    ),
+            )
+            .child(setting_group(items, p))
+            .child(shortcuts)
+            .child(setting_group(
+                [setting(
+                    s::SETTINGS_RESET,
+                    s::RESET_NOTE,
+                    self.reset_button(cx),
+                )],
+                p,
+            ))
     }
 
     /// This version, the button, and what the last check found.
@@ -2759,6 +3162,10 @@ impl Render for GigapairApp {
             .py(px(14.))
             .gap(px(10.))
             .overflow_y_scroll();
+        main = main.children(
+            self.render_requests(cx)
+                .map(|r| r.w_full().max_w(px(1100.))),
+        );
         if !self.connected {
             main = main.child(
                 h_flex()
@@ -2943,7 +3350,7 @@ fn danger_ghost(p: &Palette, cx: &mut gpui_kit::App) -> ButtonCustomVariant {
 
 fn small_label(text: &'static str, p: &Palette) -> Div {
     div()
-        .text_size(px(11.5))
+        .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.ink_3)
         .child(self::text(text))
@@ -2965,6 +3372,324 @@ fn nav_row(id: SharedString, selected: bool, p: &Palette) -> Stateful<Div> {
         .hover(move |d| d.bg(surface))
 }
 
+fn page_title(title: &str, p: &Palette) -> Div {
+    div()
+        .min_w_0()
+        .font_family(style::FONT_SEMIWIDE)
+        .text_size(px(20.))
+        .line_height(px(26.))
+        .text_color(p.ink)
+        .child(selectable("page-title", title.to_owned()))
+}
+
+/// Filled when online, a ring when not: never told by colour alone.
+fn online_dot(online: bool, p: &Palette) -> Div {
+    let dot = div().size(px(8.)).flex_shrink_0().rounded_full();
+    if online {
+        dot.bg(p.online)
+    } else {
+        dot.border(px(1.5)).border_color(p.ink_3)
+    }
+}
+
+/// A question about something that can't be undone: what happens, the way
+/// out, and the button that does it.
+fn question(title: String, what: String, keep: Button, go: Button, p: &Palette) -> Div {
+    wrapping_row(
+        v_flex()
+            .gap(px(2.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(selectable("question-title", title)),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.ink_2)
+                    .child(selectable("question-text", what)),
+            ),
+        [h_flex().gap(px(6.)).child(keep).child(
+            // White on red reads the same on both themes.
+            go.danger()
+                .bg(gpui_kit::rgb(0xC0262C))
+                .text_color(gpui_kit::white()),
+        )],
+    )
+    .flex_none()
+    .w_full()
+}
+
+/// Whether cancelling `t` deletes data that already arrived.
+fn loses_data(t: &TransferInfo) -> bool {
+    t.done_bytes > 0
+        && !matches!(
+            t.status,
+            TransferStatus::Preparing | TransferStatus::WaitingAccept
+        )
+}
+
+/// A figure under its name: "Average" over "45.2 MB/s".
+fn figure(id: String, label: &'static str, value: String, p: &Palette) -> Div {
+    v_flex()
+        .flex_shrink_0()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .child(
+            div()
+                .text_color(p.ink_2)
+                .child(selectable(format!("{id}-label"), label)),
+        )
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(p.ink)
+                .font_weight(FontWeight::SEMIBOLD)
+                .font_features(tabular())
+                .child(selectable(id, value)),
+        )
+}
+
+/// Speed over the last minute, one bar per second, newest on the right.
+/// Yellow stays for verified data, so the bars are ink.
+fn speed_graph(samples: &[u64], p: &Palette) -> Div {
+    const BARS: usize = 60;
+    let samples = &samples[samples.len().saturating_sub(BARS)..];
+    let top = samples.iter().copied().max().unwrap_or(0).max(1);
+    let empty = BARS - samples.len();
+    let bars = (0..BARS).map(|i| {
+        let value = i.checked_sub(empty).map(|i| samples[i]);
+        let height = value.map_or(0., |v| v as f32 / top as f32);
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(
+                div()
+                    .w_full()
+                    .h(relative(height))
+                    // A second without data still shows, as a line.
+                    .when(value.is_some(), |d| d.min_h(px(1.)))
+                    .rounded_t(px(1.))
+                    .bg(p.ink.opacity(if i + 1 == BARS { 0.75 } else { 0.28 })),
+            )
+    });
+    v_flex()
+        .gap(px(4.))
+        .child(
+            h_flex()
+                .h(px(44.))
+                .gap(px(2.))
+                .items_end()
+                .border_b_1()
+                .border_color(p.line)
+                .children(bars),
+        )
+        .child(
+            h_flex()
+                .text_size(px(12.))
+                .text_color(p.ink_2)
+                .child(text(s::GRAPH_LABEL))
+                .child(div().flex_1())
+                .child(selectable("graph-top", s::graph_top(top))),
+        )
+}
+
+/// The sunken track that holds [`segment`]s: one choice out of a few.
+fn segmented(p: &Palette) -> Div {
+    h_flex()
+        .flex_shrink_0()
+        .p(px(3.))
+        .gap(px(2.))
+        .rounded(px(8.))
+        .bg(p.sunken)
+}
+
+/// One option of a [`segmented`] choice. Not yellow: that's for actions.
+fn segment(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    selected: bool,
+    p: &Palette,
+    cx: &mut gpui_kit::App,
+) -> Button {
+    let (surface, ink) = (p.surface, p.ink);
+    Button::new(id)
+        .label(label)
+        .small()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(if selected {
+                    surface
+                } else {
+                    gpui_kit::transparent_black()
+                })
+                .foreground(if selected { ink } else { p.ink_2 })
+                .hover(surface)
+                .active(surface)
+                .shadow(selected),
+        )
+        .when(selected, |b| {
+            b.bg(surface).font_weight(FontWeight::SEMIBOLD).shadow_sm()
+        })
+}
+
+/// A numbered step.
+fn step(n: usize, title: &'static str, body: AnyElement, p: &Palette) -> Div {
+    h_flex()
+        .items_start()
+        .gap(px(12.))
+        .child(
+            div()
+                .size(px(22.))
+                .flex_shrink_0()
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.ink)
+                .text_color(p.bg)
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(n.to_string()),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .line_height(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text(title)),
+                )
+                .child(body),
+        )
+}
+
+fn step_text(content: &'static str, p: &Palette) -> AnyElement {
+    div()
+        .text_size(px(12.))
+        .text_color(p.ink_2)
+        .child(text(content))
+        .into_any_element()
+}
+
+/// One of two ways to go on, as a large button.
+fn choice_card(
+    id: &'static str,
+    title: &'static str,
+    what: &'static str,
+    selected: bool,
+    p: &Palette,
+) -> Stateful<Div> {
+    v_flex()
+        .id(id)
+        .tab_index(0)
+        .flex_1()
+        .min_w(px(220.))
+        .gap(px(2.))
+        .px(px(14.))
+        .py(px(11.))
+        .rounded(px(8.))
+        .border_2()
+        .border_color(if selected { p.ink } else { p.line })
+        .bg(p.surface)
+        .cursor_pointer()
+        .child(
+            div()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(div().text_size(px(12.)).text_color(p.ink_2).child(what))
+}
+
+/// A setting: its name, what it does, and its control on the right.
+fn setting(
+    title: &'static str,
+    what: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> Setting {
+    Setting {
+        title,
+        what: what.into(),
+        control: control.into_any_element(),
+    }
+}
+
+struct Setting {
+    title: &'static str,
+    what: SharedString,
+    control: AnyElement,
+}
+
+/// Settings that belong together, on one surface with a line between them.
+fn setting_group(items: impl IntoIterator<Item = Setting>, p: &Palette) -> Div {
+    let rows = items.into_iter().enumerate().map(|(i, item)| {
+        let name = v_flex()
+            .gap(px(1.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text(item.title)),
+            )
+            .when(!item.what.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.ink_2)
+                        .child(selectable(format!("what-{}", item.title), item.what)),
+                )
+            });
+        h_flex()
+            .min_h(px(52.))
+            .px(px(14.))
+            .py(px(9.))
+            .when(i > 0, |d| d.border_t_1().border_color(p.line))
+            .child(wrapping_row(name, [div().child(item.control)]))
+    });
+    v_flex()
+        .rounded(px(8.))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.line)
+        .children(rows)
+}
+
+/// The upload limit as shown, in MB/s, from the setting in KiB/s. Empty
+/// for no limit.
+fn limit_from_kib(kib: &str) -> String {
+    match kib.trim().parse::<u64>() {
+        Ok(k) if k > 0 => {
+            let mb = k as f64 * 1024. / 1e6;
+            let short = format!("{mb:.2}");
+            short.trim_end_matches('0').trim_end_matches('.').to_owned()
+        }
+        _ => String::new(),
+    }
+}
+
+/// The setting for a limit typed in MB/s (`12`, `1.5` or `1,5`). `None` if
+/// it isn't a number; empty or 0 is no limit.
+fn limit_to_kib(typed: &str) -> Option<String> {
+    let typed = typed.trim().replace(',', ".");
+    if typed.is_empty() {
+        return Some("0".into());
+    }
+    let mb: f64 = typed.parse().ok()?;
+    if !(0. ..=1e6).contains(&mb) {
+        return None;
+    }
+    let kib = (mb * 1e6 / 1024.).round() as u64;
+    // A tiny limit is still a limit.
+    Some(if mb > 0. { kib.max(1) } else { 0 }.to_string())
+}
+
 /// Page title, a line under it, and an action on the right.
 fn page_head(
     title: &str,
@@ -2980,39 +3705,10 @@ fn page_head(
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.))
-                .child(
-                    div()
-                        .font_family(style::FONT_SEMIWIDE)
-                        .text_size(px(18.))
-                        .line_height(px(22.))
-                        .text_color(p.ink)
-                        .child(selectable("page-title", title.to_owned())),
-                )
+                .child(page_title(title, p))
                 .children(meta),
         )
         .children(action)
-}
-
-/// A titled block on a raised surface (pairing).
-fn section(title: &'static str, text: &'static str, p: &Palette) -> Div {
-    v_flex()
-        .gap(px(8.))
-        .p(px(14.))
-        .rounded(px(8.))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.line)
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(self::text(title)),
-        )
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(p.ink_2)
-                .child(self::text(text)),
-        )
 }
 
 /// "Direct" or "Via relay use1-1", with the full relay host on hover.
@@ -3033,7 +3729,7 @@ fn conn_tag(id: &str, c: &ConnInfo, p: &Palette) -> AnyElement {
         .py(px(1.))
         .rounded(px(5.))
         .bg(p.sunken)
-        .text_size(px(11.5))
+        .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.ink_2)
         .child(svg().path(icon).w(px(18.)).h(px(7.)).text_color(p.ink_2))
@@ -3068,7 +3764,7 @@ fn strip(percent: f64, mode: StripMode, p: &Palette) -> Div {
     let verified = ((percent / 100.0) * CELLS as f64).floor() as usize;
     h_flex()
         .w_full()
-        .h(px(7.))
+        .h(px(10.))
         .gap(px(2.))
         .children((0..CELLS).map(|i| {
             let color = if i < verified {
@@ -3223,6 +3919,22 @@ fn day_label(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_limit_in_megabytes() {
+        assert_eq!(limit_to_kib("12").as_deref(), Some("11719"));
+        assert_eq!(limit_from_kib("11719"), "12");
+        assert_eq!(limit_from_kib(&limit_to_kib("1,5").unwrap()), "1.5");
+        assert_eq!(limit_to_kib("0.0001").as_deref(), Some("1"));
+        for none in ["", "0", " "] {
+            assert_eq!(limit_to_kib(none).as_deref(), Some("0"));
+        }
+        assert_eq!(limit_from_kib("0"), "");
+        assert_eq!(limit_from_kib(""), "");
+        for bad in ["fast", "-1", "NaN", "inf"] {
+            assert_eq!(limit_to_kib(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn amounts_use_the_total_unit() {

@@ -680,6 +680,11 @@ async fn config(client: &mut Client, action: ConfigCmd) -> Result<()> {
                 })
                 .await?;
             println!("{} {key}", s::SAVED);
+            if let Response::Status(st) = client.call(Request::Status).await?
+                && st.restart_needed
+            {
+                println!("{}", s::RESTART_HINT);
+            }
         }
     }
     Ok(())

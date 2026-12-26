@@ -106,7 +106,7 @@ The shell and PowerShell installers download with `curl`/`irm`, which don't mark
 - Automatic resume after network drops, app restarts and reboots.
 - Works behind NAT and CGNAT: direct connection with hole punching, encrypted relay as a fallback.
 - Always shows whether a transfer is **direct** or **via relay**, and which relay is used.
-- Transfer queue with progress, speed, ETA, pause, resume and cancel.
+- Transfer queue with progress, time left, current, average and peak speed, a graph of the last minute, pause, resume and cancel. The history keeps each transfer's average and peak speed.
 - Receiver approval by default; per-contact **auto-accept** for trusted devices and servers.
 - Free-space check before accepting a transfer.
 - Desktop notifications, tray icon and transfer history.
@@ -117,12 +117,16 @@ Not in scope for v1: one-to-many or swarm transfers, cloud storage or store-and-
 
 ## Desktop app
 
-1. **Pair:** click **Add contact**. Send the code (or a photo of the QR) to the other person by any channel. They paste it in **Add contact**. Check that the 4-word fingerprint matches on both screens and name the contact.
+1. **Pair:** click **Add contact**. A code is ready under **Start here**: copy it and send it (or a photo of the QR) to the other person by any channel. They paste it in **Add contact → I have a code**. Check that the 4-word fingerprint matches on both screens and name the contact.
 2. **Send:** drag files or folders onto the contact (in the list on the left, or anywhere on its page), or use **Choose files…** (Ctrl+O, ⌘O on macOS). Sending to an offline contact queues the transfer until it comes back.
-3. **Receive:** accept the incoming request, or turn on **Auto-accept** for that contact.
-4. **Find it later:** **History** lists finished transfers, with a search box (name or contact) and filters. **Details** shows the files, when it ran, the whole error and where the files are; **Show in folder** opens the file manager with them selected; **Remove from history** deletes one entry. The contact's page shows the last few transfers with it.
+3. **Receive:** accept the incoming request, shown at the top of every page, or turn on **Manage contact → Accept its transfers automatically**.
 
-Keyboard shortcuts are listed in Settings: Ctrl+O / Ctrl+Shift+O to send files or a folder, Ctrl+1…9 to open a contact, Ctrl+N to add one, Ctrl+F to search the history, Ctrl+, for the settings (⌘ instead of Ctrl on macOS). Enter saves the field you are typing in; Esc cancels a rename or a "click again" button.
+   While data moves, the contact's page shows the time left, the speed now, on average and at its peak, and a graph of the last minute. Pauses and waits don't count towards the average. **Cancel** asks first if data that already arrived would be deleted.
+4. **Find it later:** **History** lists finished transfers, with a search box (name or contact) and filters, and the average speed of each. **Details** shows the files, when it ran, its average and peak speed and the time spent transferring, the whole error and where the files are; **Show in folder** opens the file manager with them selected; **Remove from history** deletes one entry. The contact's page shows the last few transfers with it.
+
+Keyboard shortcuts are listed in Settings: Ctrl+O / Ctrl+Shift+O to send files or a folder, Ctrl+1…9 to open a contact, Ctrl+N to add one, Ctrl+F to search the history, Ctrl+, for the settings (⌘ instead of Ctrl on macOS). Fields in Settings are saved with Enter or on leaving them; Esc cancels a rename or closes a question.
+
+Settings has four tabs: **General**, **Network**, **Advanced** and **About**. The upload limit is in MB/s there (`upload_limit_kib`, in KiB/s, in the CLI). When a change only applies after the service restarts, a **Restart now** button appears; transfers continue on their own.
 
 Closing the window keeps Gigapair in the system tray (the notification area on Windows, the panel on Linux), showing the overall progress. Click the tray icon to bring the window back; quit from its menu. Quitting the app doesn't stop transfers: the background service keeps them going. To make the close button quit instead, turn off **Keep Gigapair in the tray** in Settings (`gigapair config set close_to_tray off`). Launching the app again while it's in the tray shows the existing window. `gigapair-app --background` starts it in the tray without opening the window.
 
@@ -144,7 +148,7 @@ The CLI binary is `gigapair` (optional short alias: `gpair`). Every command acce
 | `gigapair requests` | List incoming transfers waiting for an answer |
 | `gigapair accept <id> [--to <folder>]` | Accept a request, into the download folder or `--to` another one |
 | `gigapair reject <id>` | Reject a request |
-| `gigapair status [--watch]` | Active transfers, speed and connection type; `--watch` refreshes until Ctrl+C |
+| `gigapair status [--watch]` | Active transfers, with current, average and peak speed, time left and connection type; `--watch` refreshes until Ctrl+C |
 | `gigapair history [--limit <n>] [--clear] [--remove <id>]` | Finished transfers (the last 50 by default); `--clear` deletes the history, `--remove` one entry. Received files stay; the unfinished data of a failed download is deleted |
 | `gigapair show <id>` | One transfer's details: its files and where they are on this device |
 | `gigapair pause <id>` / `resume <id>` | Pause or resume a transfer |

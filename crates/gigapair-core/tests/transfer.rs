@@ -499,7 +499,11 @@ async fn sender_restart_and_pause_resume() {
     let id = t.id.clone();
 
     // Receiver pauses, then resumes.
-    wait_for(&b, &id, "started", |t| t.done_bytes > 2 * 1024 * 1024).await;
+    let t = wait_for(&b, &id, "started", |t| {
+        t.done_bytes > 6 * 1024 * 1024 && !t.speed_samples.is_empty()
+    })
+    .await;
+    assert!(t.stats.is_some());
     let r = b.handle(Request::Pause { id: id.clone() }).await;
     assert!(
         matches!(r, Response::Transfer(ref t) if t.status == TransferStatus::Paused),
@@ -530,6 +534,16 @@ async fn sender_restart_and_pause_resume() {
         data
     );
     wait_for(&a, &id, "sender done", status_is(TransferStatus::Completed)).await;
+    // The sender was limited to 4 MiB/s. Its speed was measured in two
+    // halves, around a restart; the pause isn't part of the average.
+    for (who, e) in [("sender", &a), ("receiver", &b)] {
+        let t = e.transfer(&id).unwrap();
+        let s = t.stats.expect("a finished transfer has its speed");
+        assert!(s.peak_bps >= s.avg_bps, "{who}: {s:?}");
+        assert!((2_000_000..12_000_000).contains(&s.avg_bps), "{who}: {s:?}");
+        assert!(s.active_ms > 1_500, "{who}: {s:?}");
+        assert!(t.speed_samples.is_empty(), "{who}");
+    }
     a.shutdown().await;
     b.shutdown().await;
 }
@@ -625,6 +639,58 @@ async fn reject_cancel_and_unpair() {
 
     a.shutdown().await;
     b.shutdown().await;
+}
+
+/// A contact that closes shows offline soon, not after the next round of
+/// pings (45 s).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_contact_that_leaves_shows_offline_soon() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = start(&tmp.path().join("a"), |_| {}).await;
+    let b = start(&tmp.path().join("b"), |_| {}).await;
+    pair(&a, &b, "bob", "alice").await;
+    let online = async |want: bool| {
+        loop {
+            if let Response::Contacts(list) = a.handle(Request::Contacts).await
+                && list[0].online == want
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(TIMEOUT, online(true)).await.unwrap();
+    // Past the first ping, so that isn't what notices.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    b.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(15), online(false))
+        .await
+        .expect("still shown online");
+    a.shutdown().await;
+}
+
+/// Changing a setting that is read at startup asks for a restart; changing
+/// it back doesn't.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restart_is_asked_for_only_while_needed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = start(&tmp.path().join("a"), |_| {}).await;
+    for (key, value, needed) in [
+        ("notifications", "false", false),
+        ("congestion_local", "bbr", true),
+        ("congestion_local", "cubic", false),
+    ] {
+        a.handle(Request::ConfigSet {
+            key: key.into(),
+            value: value.into(),
+        })
+        .await;
+        let Response::Status(st) = a.handle(Request::Status).await else {
+            panic!("no status");
+        };
+        assert_eq!(st.restart_needed, needed, "{key}={value}");
+    }
+    a.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
