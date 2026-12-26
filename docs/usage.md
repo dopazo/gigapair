@@ -302,6 +302,8 @@ node_id = "<node id>"
 auto_accept = true
 ```
 
+To use BBR over the internet, run `gigapair config set congestion_internet bbr`. If you write it in the file yourself, also add `settings_version = 1` at the top: without it, `bbr` counts as the old default and is read as `cubic`.
+
 The service uses each platform's native mechanism:
 
 | Platform | Mechanism |
