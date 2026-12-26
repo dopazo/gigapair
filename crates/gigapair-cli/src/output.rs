@@ -1,6 +1,6 @@
 //! Tables, progress lines and the terminal QR code.
 
-use gigapair_core::api::same_network_hint;
+use gigapair_core::api::relay_in_use;
 use gigapair_core::types::{
     ConnKind, Contact, Direction, TransferDetails, TransferInfo, TransferStatus, format_bytes,
     format_duration, short_id,
@@ -78,9 +78,10 @@ pub fn print_transfers(list: &[TransferInfo]) {
         println!("{line}");
         if let Some(c) = &t.conn
             && c.kind == ConnKind::Relay
-            && c.same_network
+            && t.relay_question.is_none()
+            && !t.status.is_terminal()
         {
-            println!("          {}", same_network_hint(&t.peer_name));
+            println!("          {}", relay_in_use(&t.peer_name, c.same_network));
         }
         if t.relay_question.is_some() {
             for line in s::relay_question(t).lines() {

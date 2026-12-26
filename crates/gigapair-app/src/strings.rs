@@ -179,7 +179,6 @@ pub const RELAY_HELP_TEXT: [&str; 3] = [
     "Slower: it's a detour through a shared server.",
     "Private: it can't open your files. It does see both IP addresses, when you send and how much.",
 ];
-pub const RELAY_IN_USE: &str = "Going through a relay: slower than direct.";
 pub const SETTINGS_ASK_RELAY: &str = "Ask before using a relay";
 pub const SETTINGS_ASK_RELAY_TEXT: &str = "Off: it sends through the relay without asking";
 pub fn version_line(version: &str) -> String {

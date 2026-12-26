@@ -476,12 +476,12 @@ fn asks_about(inner: &Inner, row: &TransferRow, path: &ConnInfo) -> bool {
 
 /// The path data would take. A connection often starts on a relay and turns
 /// direct a moment later, so give it that moment before asking about the
-/// relay; once asked, answer right away.
+/// relay; once asked, answer right away. Also returns whether to ask.
 async fn path_for_data(
     inner: &Arc<Inner>,
     conn: &Connection,
     row: &TransferRow,
-) -> Option<ConnInfo> {
+) -> (Option<ConnInfo>, bool) {
     let asked = inner
         .live()
         .get(&row.id)
@@ -494,9 +494,13 @@ async fn path_for_data(
     let deadline = Instant::now() + grace;
     loop {
         let info = inner.conn_info(conn);
-        let wait = info.as_ref().is_some_and(|c| asks_about(inner, row, c));
-        if !wait || asked || Instant::now() >= deadline || conn.close_reason().is_some() {
-            return info;
+        // Read again each time: the answer can come while it looks.
+        let ask = info.as_ref().is_some_and(|c| {
+            let now = inner.db.transfer(&row.id).ok().flatten();
+            asks_about(inner, now.as_ref().unwrap_or(row), c)
+        });
+        if !ask || asked || Instant::now() >= deadline || conn.close_reason().is_some() {
+            return (info, ask);
         }
         inner.set_note(
             &row.id,
@@ -587,7 +591,7 @@ pub(super) async fn serve_get(
         }
         _ => {}
     }
-    let info = path_for_data(inner, conn, &row).await;
+    let (info, ask) = path_for_data(inner, conn, &row).await;
     if inner.config().direct_only && info.as_ref().is_some_and(|c| c.kind == ConnKind::Relay) {
         return reply_err(
             &mut send,
@@ -597,7 +601,7 @@ pub(super) async fn serve_get(
         .await;
     }
     if let Some(relay) = &info
-        && asks_about(inner, &row, relay)
+        && ask
     {
         let mut relay = relay.clone();
         relay.same_network = inner.peer_on_same_network(peer);

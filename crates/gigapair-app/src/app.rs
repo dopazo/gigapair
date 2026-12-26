@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gigapair_core::api::{
-    Event, RELAY_NOTICE, Request, Response, StatusInfo, relay_advice, same_network_hint,
+    Event, RELAY_NOTICE, Request, Response, StatusInfo, relay_advice, relay_in_use,
 };
 use gigapair_core::dirs::AppDirs;
 use gigapair_core::types::{
@@ -1533,13 +1533,7 @@ impl GigapairApp {
             .conn
             .as_ref()
             .filter(|c| c.kind == ConnKind::Relay && t.relay_question.is_none())
-            .map(|c| {
-                if c.same_network {
-                    same_network_hint(&t.peer_name)
-                } else {
-                    s::RELAY_IN_USE.to_owned()
-                }
-            });
+            .map(|c| relay_in_use(&t.peer_name, c.same_network));
         let line = |key: &str, color: Hsla, content: String| {
             div()
                 .text_size(px(12.))

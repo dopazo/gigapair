@@ -81,7 +81,7 @@ NAS         offline   on           b21d…
 5a861ebe  ← NAS  photo-library-2025.zip  Awaiting your answer  0 B/860.0 MB (0.0%)
 ```
 
-Fields: short id, direction (`→` sending to, `←` receiving from) and contact, label (the first item; a folder ends in `/`, and several items read like `cut-a.mov + 2 more`), state, bytes done/total (percent), then speed, ETA, average and peak speed, and connection when known. The average covers only the time spent moving data, not pauses or waits; it stays in `history` (missing for transfers made before this was measured). The connection is `[direct]`, `[via relay (<relay>)]` or `[via relay]`. Indented lines below a transfer carry a note, the error of a failed one, or a hint that both devices look to be on the same network.
+Fields: short id, direction (`→` sending to, `←` receiving from) and contact, label (the first item; a folder ends in `/`, and several items read like `cut-a.mov + 2 more`), state, bytes done/total (percent), then speed, ETA, average and peak speed, and connection when known. The average covers only the time spent moving data, not pauses or waits; it stays in `history` (missing for transfers made before this was measured). The connection is `[direct]`, `[via relay (<relay>)]` or `[via relay]`. Indented lines below a transfer carry a note, the error of a failed one, or a notice that it goes through a relay or waits for your answer about one.
 
 `gigapair status` starts with a summary:
 

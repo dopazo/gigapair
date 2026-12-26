@@ -686,6 +686,22 @@ async fn asks_before_using_a_relay() {
     a.handle(answer(true)).await;
     assert_eq!(done(&id).await, ConnKind::Relay);
 
+    // An answer while it looks again counts at once: no second question.
+    let id = send("meanwhile.bin").await;
+    for allow in [false, true] {
+        a.handle(Request::Relay {
+            id: id.clone(),
+            allow,
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let t = wait_for(&a, &id, "sent or asked again", |t| {
+        t.relay_question.is_some() || t.status == TransferStatus::Completed
+    })
+    .await;
+    assert_eq!(t.relay_question, None);
+
     // A direct connection answers by itself.
     let id = send("direct.bin").await;
     a.pretend_relay(false);

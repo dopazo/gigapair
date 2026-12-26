@@ -214,7 +214,7 @@ pub enum Event {
 }
 
 /// Explanation shown the first time a relay is used (spec, "Arquitectura").
-pub const RELAY_NOTICE: &str = "It can't open your files, which are end-to-end encrypted. \
+pub const RELAY_NOTICE: &str = "A relay can't open your files, which are end-to-end encrypted. \
 It does see both IP addresses, when you send and how much. To avoid relays, turn on \
 \"direct only\" in the settings.";
 
@@ -229,21 +229,35 @@ pub fn unknown_request(service_version: &str) -> String {
     )
 }
 
-/// Why a relay is second best and what to check first, for the question of
+/// What using a relay means and what to check first, for the question of
 /// whether to use it anyway.
 pub fn relay_advice(name: &str, same_network: bool) -> String {
     let check = if same_network {
         same_network_hint(name)
     } else {
-        "Check on both devices: VPN off, Gigapair allowed in the firewall, same Wi-Fi if you're together."
+        "Before continuing, check on both devices: VPN off, Gigapair allowed in the firewall, \
+same Wi-Fi if you're together."
             .to_owned()
     };
-    format!("Using a relay is usually much slower. {check}")
+    format!(
+        "The files would go through a relay, a server in between. It works, but it's usually much slower than a direct connection. {check}"
+    )
 }
 
-/// Shown next to a relayed transfer when the other device looks to be on
-/// the same local network.
-pub fn same_network_hint(name: &str) -> String {
+/// Next to an unfinished transfer that goes through a relay.
+pub fn relay_in_use(name: &str, same_network: bool) -> String {
+    let text = format!(
+        "Gigapair couldn't connect directly to {name}, so this goes through a relay, a server in between. It works, but it's usually slower."
+    );
+    if same_network {
+        format!("{text} {}", same_network_hint(name))
+    } else {
+        text
+    }
+}
+
+/// What to do when the other device looks to be on the same local network.
+fn same_network_hint(name: &str) -> String {
     format!("You and {name} seem to share a router. Put both on the same Wi-Fi, or on cable.")
 }
 
