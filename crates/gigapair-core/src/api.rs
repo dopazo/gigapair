@@ -96,6 +96,13 @@ pub enum Request {
         id: String,
     },
 
+    /// Answers `TransferInfo::relay_question`: send through the relay, or
+    /// look for a direct connection again.
+    Relay {
+        id: String,
+        allow: bool,
+    },
+
     /// `None` lists every setting.
     ConfigGet {
         key: Option<String>,
@@ -223,11 +230,25 @@ pub fn unknown_request(service_version: &str) -> String {
     )
 }
 
+/// Why a relay is second best and what to check first, for the question of
+/// whether to use it anyway.
+pub fn relay_advice(name: &str, same_network: bool) -> String {
+    let check = if same_network {
+        same_network_hint(name)
+    } else {
+        "Worth checking first, on both devices: turn off any VPN, let Gigapair through the \
+firewall (on Windows, install it with the .msi), and if you are in the same place, use the same \
+Wi-Fi network."
+            .to_owned()
+    };
+    format!("Sending through a relay is usually much slower. {check}")
+}
+
 /// Shown next to a relayed transfer when the other device looks to be on
 /// the same local network.
 pub fn same_network_hint(name: &str) -> String {
     format!(
-        "You and {name} seem to be behind the same router, but a direct connection could not be made. Make sure both devices are on the same network (the same Wi-Fi name, or both on cable) and send again."
+        "You and {name} seem to be behind the same router, but a direct connection could not be made. Make sure both devices are on the same network (the same Wi-Fi name, or both on cable)."
     )
 }
 
@@ -256,6 +277,7 @@ mod tests {
             }),
             speed_samples: vec![1, 2],
             conn: None,
+            relay_question: None,
             error: None,
             note: None,
             dest_dir: None,
@@ -361,6 +383,10 @@ mod tests {
             Request::ConfigGet { key: None },
             Request::History { limit: 3 },
             Request::CheckUpdate,
+            Request::Relay {
+                id: "ab".into(),
+                allow: true,
+            },
             Request::HistoryRemove { id: "ab".into() },
             Request::TransferDetails { id: "ab".into() },
         ] {

@@ -226,6 +226,18 @@ impl Inner {
                 self.retry(&id).await?
             }
 
+            Request::Relay { id, allow } => {
+                let id = self.resolve_transfer(&id)?;
+                let row = self.row(&id)?;
+                if row.status.is_terminal() || row.direction != Direction::Send {
+                    return Err(EngineError::user(
+                        "only the sending device decides about the relay, while the transfer is unfinished",
+                    ));
+                }
+                send::answer_relay(self, &row, allow)?;
+                Response::Transfer(self.info_or_err(&id)?)
+            }
+
             Request::ConfigGet { key } => {
                 let cfg = self.config().clone();
                 let keys: Vec<&str> = match &key {
@@ -575,7 +587,7 @@ impl Inner {
                 .any(|k| now.get(k).ok() != self.started_with.get(k).ok())
     }
 
-    fn config_set(&self, key: &str, value: &str) -> EngineResult<()> {
+    fn config_set(self: &Arc<Self>, key: &str, value: &str) -> EngineResult<()> {
         if key == "download_dir" && !value.trim().is_empty() {
             let p = PathBuf::from(value.trim());
             if !p.is_absolute() {
@@ -597,6 +609,19 @@ impl Inner {
                 }
             }
         }
-        self.save_config()
+        self.save_config()?;
+        // Transfers waiting for an answer don't need one any more.
+        if key == "ask_before_relay" && !self.config().ask_before_relay {
+            for row in self.db.active_transfers()? {
+                let asked = self
+                    .live()
+                    .get(&row.id)
+                    .is_some_and(|l| l.relay_question.is_some());
+                if asked {
+                    send::answer_relay(self, &row, false)?;
+                }
+            }
+        }
+        Ok(())
     }
 }

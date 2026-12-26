@@ -82,6 +82,11 @@ pub fn print_transfers(list: &[TransferInfo]) {
         {
             println!("          {}", same_network_hint(&t.peer_name));
         }
+        if t.relay_question.is_some() {
+            for line in s::relay_question(t).lines() {
+                println!("          {line}");
+            }
+        }
         if let Some(note) = &t.note {
             println!("          {note}");
         }

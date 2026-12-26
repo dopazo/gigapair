@@ -101,6 +101,13 @@ enum Command {
     Cancel { id: String },
     /// Send a failed or cancelled transfer again.
     Retry { id: String },
+    /// Answer an outgoing transfer that found no direct connection: send it
+    /// through the relay anyway, or look for a direct connection again.
+    Relay {
+        #[arg(value_enum)]
+        answer: RelayAnswer,
+        id: String,
+    },
     /// Read or change settings.
     Config {
         #[command(subcommand)]
@@ -123,6 +130,14 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum RelayAnswer {
+    /// Send it through the relay.
+    Allow,
+    /// Look for a direct connection again.
+    Retry,
 }
 
 #[derive(Subcommand)]
@@ -302,6 +317,12 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Pause { id } => simple(&mut client, Request::Pause { id }).await,
         Command::Resume { id } => simple(&mut client, Request::Resume { id }).await,
         Command::Cancel { id } => simple(&mut client, Request::Cancel { id }).await,
+        Command::Relay { answer, id } => {
+            let allow = matches!(answer, RelayAnswer::Allow);
+            let t = transfer(client.call(Request::Relay { id, allow }).await?)?;
+            println!("{}", s::relay_answered(&t.label, &t.peer_name, allow));
+            Ok(())
+        }
         Command::Retry { id } => match client.call(Request::Retry { id }).await? {
             Response::Sent { transfer, warnings } => {
                 print_warnings(&warnings);
@@ -586,7 +607,13 @@ async fn send(
     println!("{}", s::DETACH_HINT);
     let mut last_len: usize = 0;
     let mut current = t;
+    let mut asked = false;
     loop {
+        if current.relay_question.is_some() && !asked {
+            println!("\n\n{}\n", s::relay_question(&current));
+            last_len = 0;
+        }
+        asked = current.relay_question.is_some();
         let line = progress_line(&current);
         print!(
             "\r{line}{}",

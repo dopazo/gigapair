@@ -185,7 +185,7 @@ Pautas:
 
 - Tema claro y oscuro siguiendo el sistema.
 - Indicador visible "Evitando suspensión" mientras keepawake esté activo.
-- Aviso no bloqueante si la conexión es por relay (más lenta).
+- Si no hay conexión directa, el envío espera y el equipo que envía pregunta: qué es un relay, qué revisar, reintentar directo o continuar por relay (más lento). Si aparece una conexión directa, empieza solo. Se puede desactivar en Ajustes.
 - Componentes base desde gpui-component, si su estado lo permite; si no, componentes propios mínimos.
 
 ## CLI y modo servicio

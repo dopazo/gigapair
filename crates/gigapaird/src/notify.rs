@@ -1,7 +1,7 @@
 //! Desktop notifications (RF-13): incoming requests, finished and failed
 //! transfers. Best effort: headless machines simply have none.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gigapair_core::api::{Event, RELAY_NOTICE};
 use gigapair_core::engine::Engine;
@@ -11,6 +11,7 @@ use tokio::sync::broadcast::error::RecvError;
 pub fn spawn(engine: Engine) {
     tokio::spawn(async move {
         let mut events = engine.subscribe();
+        let mut asked: HashSet<String> = HashSet::new();
         let mut last: HashMap<String, TransferStatus> = HashMap::new();
         loop {
             let ev = match events.recv().await {
@@ -40,6 +41,17 @@ pub fn spawn(engine: Engine) {
                 ),
                 Event::RelayFirstUse { .. } => show("Transfer via relay", RELAY_NOTICE),
                 Event::Transfer(t) => {
+                    if t.relay_question.is_none() {
+                        asked.remove(&t.id);
+                    } else if asked.insert(t.id.clone()) {
+                        show(
+                            &format!("No direct connection to {}", t.peer_name),
+                            &format!(
+                                "{} is waiting. Open Gigapair to check the connection or send it through a relay anyway.",
+                                t.label
+                            ),
+                        );
+                    }
                     let prev = last.insert(t.id.clone(), t.status);
                     if prev == Some(t.status) || prev.is_none() && t.status.is_terminal() {
                         continue;

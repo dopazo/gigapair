@@ -1,7 +1,7 @@
 //! User-facing text of the CLI, kept in one place for later translation.
 
-use gigapair_core::api::StatusInfo;
-use gigapair_core::types::{TransferStats, format_bytes, format_duration};
+use gigapair_core::api::{StatusInfo, relay_advice};
+use gigapair_core::types::{TransferInfo, TransferStats, format_bytes, format_duration, short_id};
 
 pub const NO_REQUESTS: &str = "No incoming transfers waiting for an answer.";
 pub const ACCEPT_HINT: &str =
@@ -85,6 +85,25 @@ pub fn sending(label: &str, peer: &str, bytes: u64, id: &str) -> String {
 
 pub const RESTART_HINT: &str = "Changed settings are waiting for a restart of the service: `gigapair service stop`, then `gigapair service start`. Transfers continue on their own.";
 pub const RESTART_NEEDED: &str = "Restart:     needed to apply changed settings (`gigapair service stop`, then `gigapair service start`)";
+
+/// Under a transfer that waits for `gigapair relay`.
+pub fn relay_question(t: &TransferInfo) -> String {
+    let id = short_id(&t.id);
+    let same_network = t.relay_question.as_ref().is_some_and(|c| c.same_network);
+    let why = relay_advice(&t.peer_name, same_network);
+    format!(
+        "No direct connection to {}, so nothing is being sent. {why} It starts on its own if a direct connection appears.\nLook again: `gigapair relay retry {id}`. Send through the relay anyway: `gigapair relay allow {id}`.",
+        t.peer_name
+    )
+}
+
+pub fn relay_answered(label: &str, peer: &str, allow: bool) -> String {
+    if allow {
+        format!("{label}: sending through the relay if there is no direct connection to {peer}")
+    } else {
+        format!("{label}: looking for a direct connection to {peer} again")
+    }
+}
 
 pub fn speeds(st: &TransferStats) -> String {
     format!(

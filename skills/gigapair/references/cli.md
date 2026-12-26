@@ -32,6 +32,7 @@
 | `gigapair pause <id>` / `resume <id>` | Pause or resume an active transfer |
 | `gigapair cancel <id>` | Cancel a transfer; the other side is told |
 | `gigapair retry <id>` | Send a failed or cancelled transfer again, as a new transfer with a new id. Sender side only |
+| `gigapair relay allow <id>` / `relay retry <id>` | Answer an outgoing transfer that found no direct connection: send it through the relay anyway, or look for a direct one again. Only on the sending device |
 | `gigapair config get [<key>]` | Show one setting, or all |
 | `gigapair config set <key> <value>` | Change a setting; `""` resets an optional one |
 | `gigapair service install` / `uninstall` | Start the service at login (and now) / stop doing so |
@@ -145,6 +146,7 @@ Pick the polling interval from the ETA; a large transfer needs no checks every f
 | `close_to_tray` | on/off | on | Desktop app only |
 | `theme` | `system`, `light`, `dark` | `system` | Desktop app only |
 | `direct_only` | on/off | off | File data never goes through a relay; such transfers wait or fail instead |
+| `ask_before_relay` | on/off | on | When sending finds no direct connection, wait for `gigapair relay allow <id>` instead of going through the relay. Turn it off on machines that send unattended |
 | `relay_url` | full URL, e.g. `https://relay.example.com` | public relays | Restart the service to apply |
 | `discovery` | on/off | on | Publish this device's relay URL (not its IP) so contacts find it after a network change. Restart to apply |
 | `upload_limit_kib` | KiB/s, `0` for none | none | `20000` ≈ 20 MB/s |

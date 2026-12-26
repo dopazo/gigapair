@@ -162,6 +162,27 @@ pub const SETTINGS_CONGESTION_INTERNET_TEXT: &str =
 pub const RESTART_TITLE: &str = "Restart the service to apply your changes";
 pub const RESTART_TEXT: &str = "Transfers pause for a few seconds and continue on their own.";
 pub const RESTART_NOW: &str = "Restart now";
+pub const NOT_DIRECT_SHORT: &str = "No direct connection";
+pub const NOT_SENDING: &str = "Waiting for you";
+pub const RELAY_KEEPS_TRYING: &str = "Nothing is being sent yet. Gigapair keeps trying and starts on its own if a direct connection appears.";
+pub const RELAY_LOOK_AGAIN: &str = "Try direct again";
+pub const RELAY_ANYWAY: &str = "Continue through the relay";
+pub const RELAY_HELP: &str = "What is a relay?";
+pub const RELAY_HELP_HIDE: &str = "Hide explanation";
+pub const ROUTE_DIRECT: &str = "Direct (ideal)";
+pub const ROUTE_RELAY: &str = "Through a relay";
+pub const YOU: &str = "You";
+pub const SERVER: &str = "Server on the internet";
+/// The short explanation of a relay, next to the question about using one.
+/// Settings → Network has the long one (`RELAY_INFO`).
+pub const RELAY_HELP_TEXT: [&str; 3] = [
+    "A relay is a server that passes the data along when two devices can't reach each other, for example because of a router or a firewall.",
+    "It is usually slower: your files take a detour, and by default the server is a public one shared with other people. You can set your own in Settings, Network.",
+    "It is private: your files are encrypted from end to end, so the server can't open them. It can see both devices' internet addresses, when you send and roughly how much.",
+];
+pub const RELAY_IN_USE: &str = "Going through a relay, which is usually slower than a direct connection. It switches to direct on its own if it can.";
+pub const SETTINGS_ASK_RELAY: &str = "Ask before using a relay";
+pub const SETTINGS_ASK_RELAY_TEXT: &str = "When you send and no direct connection can be made, the transfer waits for your answer. Turn it off to go through the relay without asking.";
 pub fn version_line(version: &str) -> String {
     format!("Gigapair {version}")
 }
@@ -377,6 +398,10 @@ pub fn cancel_text(direction: Direction, name: &str, done: u64) -> String {
             format!("The {done} already received will be deleted from this device.")
         }
     }
+}
+
+pub fn no_direct(name: &str) -> String {
+    format!("No direct connection to {name}")
 }
 
 pub fn remove_title(name: &str) -> String {

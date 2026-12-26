@@ -14,7 +14,7 @@ use gigapair_core::db::Db;
 use gigapair_core::dirs::AppDirs;
 use gigapair_core::engine::{Engine, EngineOptions, NetworkMode};
 use gigapair_core::keys;
-use gigapair_core::types::{Direction, TransferInfo, TransferStatus};
+use gigapair_core::types::{ConnKind, Direction, TransferInfo, TransferStatus};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -637,6 +637,67 @@ async fn reject_cancel_and_unpair() {
         .await;
     assert!(matches!(r, Response::Error { .. }));
 
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+/// Without a direct connection the sender asks first; nothing moves until
+/// it's allowed, a direct connection appears, or asking is turned off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn asks_before_using_a_relay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = start(&tmp.path().join("a"), |_| {}).await;
+    let b = start(&tmp.path().join("b"), |_| {}).await;
+    pair(&a, &b, "bob", "alice").await;
+    b.handle(Request::ContactTrust {
+        contact: "alice".into(),
+        auto_accept: true,
+    })
+    .await;
+    let send = async |name: &str| {
+        a.pretend_relay(true);
+        let file = tmp.path().join("src").join(name);
+        write_file(&file, 3 * 1024 * 1024, 4);
+        let (t, _) = a.send_files("bob", vec![file]).await.unwrap();
+        let t = wait_for(&a, &t.id, "the question", |t| t.relay_question.is_some()).await;
+        assert_eq!(b.transfer(&t.id).unwrap().done_bytes, 0);
+        t.id
+    };
+    let done = async |id: &str| {
+        let t = wait_for(&a, id, "sent", status_is(TransferStatus::Completed)).await;
+        assert_eq!(t.relay_question, None);
+        t.conn.unwrap().kind
+    };
+
+    // Only the sender decides.
+    let id = send("allowed.bin").await;
+    let answer = |allow| Request::Relay {
+        id: id.clone(),
+        allow,
+    };
+    assert!(matches!(
+        b.handle(answer(true)).await,
+        Response::Error { .. }
+    ));
+    // "Look again" finds nothing and asks again.
+    a.handle(answer(false)).await;
+    wait_for(&a, &id, "looking again", |t| t.relay_question.is_none()).await;
+    wait_for(&a, &id, "asked again", |t| t.relay_question.is_some()).await;
+    a.handle(answer(true)).await;
+    assert_eq!(done(&id).await, ConnKind::Relay);
+
+    // A direct connection answers by itself.
+    let id = send("direct.bin").await;
+    a.pretend_relay(false);
+    assert_eq!(done(&id).await, ConnKind::Direct);
+
+    let id = send("setting.bin").await;
+    a.handle(Request::ConfigSet {
+        key: "ask_before_relay".into(),
+        value: "off".into(),
+    })
+    .await;
+    assert_eq!(done(&id).await, ConnKind::Relay);
     a.shutdown().await;
     b.shutdown().await;
 }

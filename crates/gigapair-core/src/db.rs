@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS transfers (
     -- Speed: time spent moving data, bytes moved in it, best speed.
     active_ms   INTEGER NOT NULL DEFAULT 0,
     moved_bytes INTEGER NOT NULL DEFAULT 0,
-    peak_bps    INTEGER NOT NULL DEFAULT 0
+    peak_bps    INTEGER NOT NULL DEFAULT 0,
+    relay_ok    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS transfers_status ON transfers(status);
 
@@ -115,6 +116,8 @@ pub struct TransferRow {
     pub finished_at: Option<i64>,
     pub sources: Vec<String>,
     pub meter: MeterTotals,
+    /// The user allowed this transfer to go through a relay.
+    pub relay_ok: bool,
 }
 
 /// One row of `transfer_files`.
@@ -448,6 +451,12 @@ impl Db {
         Ok(())
     }
 
+    pub fn allow_relay(&self, id: &str) -> DbResult<()> {
+        self.lock()
+            .execute("UPDATE transfers SET relay_ok = 1 WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn set_meter(&self, id: &str, m: MeterTotals) -> DbResult<()> {
         self.lock().execute(
             "UPDATE transfers SET active_ms = ?2, moved_bytes = ?3, peak_bps = ?4 WHERE id = ?1",
@@ -615,7 +624,7 @@ impl Db {
 /// Columns added to `transfers` after the first release. An older version
 /// ignores them, so the schema version stays and going back still works.
 fn add_missing_columns(conn: &Connection) -> DbResult<()> {
-    for name in ["active_ms", "moved_bytes", "peak_bps"] {
+    for name in ["active_ms", "moved_bytes", "peak_bps", "relay_ok"] {
         let exists: bool = conn.query_row(
             "SELECT COUNT(*) > 0 FROM pragma_table_info('transfers') WHERE name = ?1",
             [name],
@@ -634,7 +643,7 @@ fn add_missing_columns(conn: &Connection) -> DbResult<()> {
 const TRANSFER_SELECT: &str =
     "SELECT id, direction, peer, peer_name, status, label, total_size, file_count,
     done_bytes, dest_dir, conn_kind, relay, error, created_at, finished_at, sources,
-    active_ms, moved_bytes, peak_bps FROM transfers";
+    active_ms, moved_bytes, peak_bps, relay_ok FROM transfers";
 
 fn conn_kind_str(k: ConnKind) -> &'static str {
     match k {
@@ -702,6 +711,7 @@ fn transfer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbResult<Transfe
             moved_bytes: r.get::<_, i64>(17)? as u64,
             peak_bps: r.get::<_, i64>(18)? as u64,
         },
+        relay_ok: r.get(19)?,
     }))
 }
 
@@ -759,6 +769,7 @@ mod tests {
             finished_at: None,
             sources: vec!["/a".into()],
             meter: MeterTotals::default(),
+            relay_ok: false,
         }
     }
 

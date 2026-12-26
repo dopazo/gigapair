@@ -482,7 +482,7 @@ impl StreamStats {
     }
 }
 
-pub(super) fn conn_info(conn: &Connection) -> Option<ConnInfo> {
+fn conn_info(conn: &Connection) -> Option<ConnInfo> {
     let paths = conn.paths();
     let selected = paths.iter().find(|p| p.is_selected())?;
     Some(match selected.remote_addr() {
@@ -500,6 +500,19 @@ pub(super) fn conn_info(conn: &Connection) -> Option<ConnInfo> {
 }
 
 impl Inner {
+    /// Which path the connection is using right now.
+    pub(super) fn conn_info(&self, conn: &Connection) -> Option<ConnInfo> {
+        let mut info = conn_info(conn)?;
+        if self
+            .pretend_relay
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            info.kind = ConnKind::Relay;
+            info.relay = Some("relay.example.com".into());
+        }
+        Some(info)
+    }
+
     /// Whether the contact `peer` seems to be on this device's local
     /// network, going by the addresses of both devices.
     pub(super) fn peer_on_same_network(&self, peer: &str) -> bool {

@@ -28,13 +28,15 @@ Both devices must have Gigapair running at the same time: nothing is stored in b
 
 Each transfer shows `[direct]` or `[via relay (...)]` in `status` and `history`. Direct is the normal case. A relay only forwards encrypted data (it can't read the files, but sees both IP addresses, timing and volume) and is usually much slower, so a relayed transfer is worth fixing.
 
+**`No direct connection to <name>, so nothing is being sent`.** The sender found only a relay and waits for an answer; the receiver shows `No direct connection; the sending device is asking whether to use a relay`. Check the causes below, then `gigapair relay retry <id>` on the sending device. If it can't be fixed and the user agrees to the slower route, `gigapair relay allow <id>`. It starts on its own if a direct connection appears.
+
 **Same place, different networks.** The most common cause when both devices are at the same site: they are connected to the same router but on networks that the router keeps apart. For example, one on the regular Wi-Fi and the other on its 5 GHz network ("Home" and "Home-5G"), one on the guest network, or one on Wi-Fi and the other on cable. Gigapair notices this and prints under the transfer:
 
 ```text
-You and <name> seem to be behind the same router, but a direct connection could not be made. Make sure both devices are on the same network (the same Wi-Fi name, or both on cable) and send again.
+You and <name> seem to be behind the same router, but a direct connection could not be made. Make sure both devices are on the same network (the same Wi-Fi name, or both on cable).
 ```
 
-Fix: connect both devices to the same network name, then cancel and send again (or `retry` it).
+Fix: connect both devices to the same network name. The transfer continues on its own.
 
 Other causes:
 

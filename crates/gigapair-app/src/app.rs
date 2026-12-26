@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gigapair_core::api::{Event, RELAY_NOTICE, Request, Response, StatusInfo, same_network_hint};
+use gigapair_core::api::{
+    Event, RELAY_NOTICE, Request, Response, StatusInfo, relay_advice, same_network_hint,
+};
 use gigapair_core::dirs::AppDirs;
 use gigapair_core::types::{
     ConnInfo, ConnKind, Contact, Direction, PendingPair, TransferDetails, TransferInfo,
@@ -62,6 +64,8 @@ pub struct GigapairApp {
     relay_banner: Option<String>,
     /// The "What is a relay?" panel in the settings is open.
     relay_info_open: bool,
+    /// The same, in the question about sending through a relay.
+    relay_help_open: bool,
     remove_armed: bool,
     /// The transfer whose "Cancel" waits for a confirmation.
     cancel_asked: Option<String>,
@@ -235,6 +239,7 @@ impl GigapairApp {
             pair_code: None,
             relay_banner: None,
             relay_info_open: false,
+            relay_help_open: false,
             remove_armed: false,
             cancel_asked: None,
             reset_armed: false,
@@ -1127,7 +1132,10 @@ impl GigapairApp {
             let pending = self
                 .transfers
                 .iter()
-                .filter(|t| t.peer_id == c.node_id && t.status == TransferStatus::PendingAccept)
+                .filter(|t| {
+                    t.peer_id == c.node_id
+                        && (t.status == TransferStatus::PendingAccept || t.relay_question.is_some())
+                })
                 .count();
             col = col.child(
                 nav_row(
@@ -1309,6 +1317,9 @@ impl GigapairApp {
                 )
             })
             .collect();
+        if list.iter().any(|t| t.relay_question.is_some()) {
+            return (s::NOT_DIRECT_SHORT.to_owned(), None);
+        }
         let idle = if c.online { s::ONLINE } else { s::OFFLINE };
         // One moving right now says more than one that waits.
         let Some(first) = list
@@ -1452,6 +1463,7 @@ impl GigapairApp {
 
         // The headline: time left while moving, otherwise what it waits for.
         let headline = match t.eta_secs.filter(|_| moving) {
+            _ if t.relay_question.is_some() => s::NOT_SENDING.to_owned(),
             Some(eta) => s::time_left(&format_duration(eta)),
             None if moving && t.speed_bps == 0 && !t.speed_samples.is_empty() => {
                 s::NO_DATA.to_owned()
@@ -1520,8 +1532,14 @@ impl GigapairApp {
         let hint = t
             .conn
             .as_ref()
-            .filter(|c| c.kind == ConnKind::Relay && c.same_network)
-            .map(|_| same_network_hint(&t.peer_name));
+            .filter(|c| c.kind == ConnKind::Relay && t.relay_question.is_none())
+            .map(|c| {
+                if c.same_network {
+                    same_network_hint(&t.peer_name)
+                } else {
+                    s::RELAY_IN_USE.to_owned()
+                }
+            });
         let line = |key: &str, color: Hsla, content: String| {
             div()
                 .text_size(px(12.))
@@ -1537,6 +1555,9 @@ impl GigapairApp {
             .border_1()
             .border_color(p.line)
             .child(head)
+            .when_some(t.relay_question.as_ref(), |d, c| {
+                d.child(self.render_relay_question(t, c, cx))
+            })
             .when(moving && t.speed_samples.len() > 1, |d| {
                 d.child(speed_graph(&t.speed_samples, &p))
             })
@@ -1549,6 +1570,109 @@ impl GigapairApp {
                 d.child(self.render_cancel_question(t, cx))
             })
             .into_any_element()
+    }
+
+    /// No direct connection: why that matters, what to check, and the choice
+    /// to go on anyway. Nothing is sent until then.
+    fn render_relay_question(
+        &self,
+        t: &TransferInfo,
+        relay: &ConnInfo,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = Palette::get(cx);
+        let (retry, allow) = (t.id.clone(), t.id.clone());
+        let why = relay_advice(&t.peer_name, relay.same_network);
+        let small = |id: &str, content: String| {
+            div()
+                .text_size(px(12.))
+                .child(selectable(format!("relay-{id}-{}", t.id), content))
+        };
+        h_flex()
+            .items_start()
+            .gap(px(12.))
+            .p(px(14.))
+            .rounded(px(8.))
+            .bg(p.signal.opacity(0.16))
+            .border_1()
+            .border_color(p.signal)
+            .child(
+                svg()
+                    .path(style::icon::LINK_RELAY)
+                    .w(px(26.))
+                    .h(px(10.))
+                    .mt(px(5.))
+                    .flex_shrink_0()
+                    .text_color(p.ink),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(selectable(
+                                format!("relay-title-{}", t.id),
+                                s::no_direct(&t.peer_name),
+                            )),
+                    )
+                    .child(small("why", why))
+                    .child(small("auto", s::RELAY_KEEPS_TRYING.to_owned()))
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .mt(px(4.))
+                            .child(
+                                Button::new(SharedString::from(format!("relay-retry-{}", t.id)))
+                                    .label(s::RELAY_LOOK_AGAIN)
+                                    .primary()
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.act(
+                                            Request::Relay {
+                                                id: retry.clone(),
+                                                allow: false,
+                                            },
+                                            window,
+                                            cx,
+                                        )
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("relay-allow-{}", t.id)))
+                                    .label(s::RELAY_ANYWAY)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.act(
+                                            Request::Relay {
+                                                id: allow.clone(),
+                                                allow: true,
+                                            },
+                                            window,
+                                            cx,
+                                        )
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("relay-help-{}", t.id)))
+                                    .label(if self.relay_help_open {
+                                        s::RELAY_HELP_HIDE
+                                    } else {
+                                        s::RELAY_HELP
+                                    })
+                                    .ghost()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.relay_help_open = !app.relay_help_open;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .when(self.relay_help_open, |d| {
+                        d.child(relay_help(&t.id, &t.peer_name, &p))
+                    }),
+            )
     }
 
     /// Under a transfer after "Cancel": what would be lost.
@@ -2902,6 +3026,11 @@ impl GigapairApp {
                 self.config_switch("direct_only", cx),
             ),
             setting(
+                s::SETTINGS_ASK_RELAY,
+                s::SETTINGS_ASK_RELAY_TEXT,
+                self.config_switch("ask_before_relay", cx),
+            ),
+            setting(
                 s::SETTINGS_DISCOVERY,
                 s::SETTINGS_DISCOVERY_TEXT,
                 self.config_switch("discovery", cx),
@@ -3418,6 +3547,58 @@ fn question(title: String, what: String, keep: Button, go: Button, p: &Palette) 
     )
     .flex_none()
     .w_full()
+}
+
+/// What a relay is, for someone who never heard of one: both routes drawn,
+/// then what it means for speed and privacy.
+fn relay_help(id: &str, peer: &str, p: &Palette) -> Div {
+    let ink = p.ink;
+    let link = |icon: &'static str| {
+        svg()
+            .path(icon)
+            .w(px(34.))
+            .h(px(13.))
+            .flex_shrink_0()
+            .text_color(ink)
+    };
+    let route = |label: &'static str, stops: Vec<String>, icon: &'static str| {
+        let mut row = h_flex().flex_wrap().gap(px(8.)).child(
+            div()
+                .w(px(110.))
+                .flex_shrink_0()
+                .text_color(p.ink_2)
+                .child(label),
+        );
+        for (i, stop) in stops.into_iter().enumerate() {
+            row = row
+                .when(i > 0, |r| r.child(link(icon)))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(stop));
+        }
+        row
+    };
+    v_flex()
+        .gap(px(8.))
+        .mt(px(6.))
+        .pt(px(10.))
+        .border_t_1()
+        .border_color(p.signal)
+        .text_size(px(12.))
+        .child(route(
+            s::ROUTE_DIRECT,
+            vec![s::YOU.to_owned(), peer.to_owned()],
+            style::icon::LINK_DIRECT,
+        ))
+        .child(route(
+            s::ROUTE_RELAY,
+            vec![s::YOU.to_owned(), s::SERVER.to_owned(), peer.to_owned()],
+            style::icon::LINK_RELAY,
+        ))
+        .children(
+            s::RELAY_HELP_TEXT
+                .iter()
+                .enumerate()
+                .map(|(i, para)| div().child(selectable(format!("relay-help-{i}-{id}"), *para))),
+        )
 }
 
 /// Whether cancelling `t` deletes data that already arrived.

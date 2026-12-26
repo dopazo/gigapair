@@ -105,7 +105,7 @@ The shell and PowerShell installers download with `curl`/`irm`, which don't mark
 - BLAKE3 verification of every block as it arrives, and of the whole file by the time the last one lands. A file is never marked complete unless its root hash matches.
 - Automatic resume after network drops, app restarts and reboots.
 - Works behind NAT and CGNAT: direct connection with hole punching, encrypted relay as a fallback.
-- Always shows whether a transfer is **direct** or **via relay**, and which relay is used.
+- Always shows whether a transfer is **direct** or **via relay**, and which relay is used. Before sending through a relay it asks, since that is usually much slower.
 - Transfer queue with progress, time left, current, average and peak speed, a graph of the last minute, pause, resume and cancel. The history keeps each transfer's average and peak speed.
 - Receiver approval by default; per-contact **auto-accept** for trusted devices and servers.
 - Free-space check before accepting a transfer.
@@ -122,7 +122,8 @@ Not in scope for v1: one-to-many or swarm transfers, cloud storage or store-and-
 3. **Receive:** accept the incoming request, shown at the top of every page, or turn on **Manage contact → Accept its transfers automatically**.
 
    While data moves, the contact's page shows the time left, the speed now, on average and at its peak, and a graph of the last minute. Pauses and waits don't count towards the average. **Cancel** asks first if data that already arrived would be deleted.
-4. **Find it later:** **History** lists finished transfers, with a search box (name or contact) and filters, and the average speed of each. **Details** shows the files, when it ran, its average and peak speed and the time spent transferring, the whole error and where the files are; **Show in folder** opens the file manager with them selected; **Remove from history** deletes one entry. The contact's page shows the last few transfers with it.
+4. **If there is no direct connection:** the transfer waits and the sending device asks, with what to check first and a short explanation of what a relay is. **Try direct again** looks for one again; **Continue through the relay** goes ahead. If a direct connection appears meanwhile, the transfer starts on its own. To never be asked, turn off **Settings → Network → Ask before using a relay**.
+5. **Find it later:** **History** lists finished transfers, with a search box (name or contact) and filters, and the average speed of each. **Details** shows the files, when it ran, its average and peak speed and the time spent transferring, the whole error and where the files are; **Show in folder** opens the file manager with them selected; **Remove from history** deletes one entry. The contact's page shows the last few transfers with it.
 
 Keyboard shortcuts are listed in Settings: Ctrl+O / Ctrl+Shift+O to send files or a folder, Ctrl+1…9 to open a contact, Ctrl+N to add one, Ctrl+F to search the history, Ctrl+, for the settings (⌘ instead of Ctrl on macOS). Fields in Settings are saved with Enter or on leaving them; Esc cancels a rename or closes a question.
 
@@ -153,6 +154,7 @@ The CLI binary is `gigapair` (optional short alias: `gpair`). Every command acce
 | `gigapair show <id>` | One transfer's details: its files and where they are on this device |
 | `gigapair pause <id>` / `resume <id>` | Pause or resume a transfer |
 | `gigapair cancel <id>` | Cancel a transfer |
+| `gigapair relay allow <id>` / `relay retry <id>` | For an outgoing transfer that waits because there is no direct connection: send it through the relay anyway, or look for a direct connection again |
 | `gigapair retry <id>` | Send a failed or cancelled transfer again |
 | `gigapair config get [<key>]` | Show one setting, or all of them |
 | `gigapair config set <key> <value>` | Change a setting; an empty value resets an optional one |
@@ -229,6 +231,7 @@ gigapair config get
 gigapair config set download_dir D:\Incoming
 gigapair config set upload_limit_kib 20000    # about 20 MB/s; 0 is unlimited
 gigapair config set direct_only true          # file data never goes through a relay (setup still does)
+gigapair config set ask_before_relay false   # don't wait for an answer when only a relay works (servers, scripts)
 gigapair config set relay_url https://relay.example.com
 gigapair config set relay_url ""              # back to the public relays
 gigapair config set verify_on_disk true        # read each received file back from disk before finishing it
@@ -236,7 +239,7 @@ gigapair config set congestion_local bbr      # sending pace on the same network
 gigapair config set congestion_internet cubic # the same over the internet or a relay (default bbr)
 ```
 
-Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
+Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `ask_before_relay`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
 
 **Service and logs:**
 

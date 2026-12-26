@@ -96,6 +96,8 @@ pub(crate) struct Inner {
     pub active_tx: watch::Sender<bool>,
     pub keeping_awake: AtomicBool,
     pub task_gen: AtomicU64,
+    /// Tests: report every connection as relayed.
+    pub pretend_relay: AtomicBool,
     /// The settings the service started with.
     pub started_with: Config,
     /// Peers whose connection just closed: checked right away, rather than
@@ -116,6 +118,8 @@ pub(crate) struct Live {
     pub meter: Option<meter::Meter>,
     pub conn: Option<ConnInfo>,
     pub note: Option<String>,
+    /// See `TransferInfo::relay_question`.
+    pub relay_question: Option<ConnInfo>,
     /// Root hash of the file being received, between attempts.
     pub root: Option<recv::RootHash>,
     pub wake: Arc<Notify>,
@@ -191,6 +195,7 @@ impl Engine {
 
         let (closed_tx, closed_rx) = tokio::sync::mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
+            pretend_relay: AtomicBool::new(false),
             started_with: opts.config.clone(),
             closed_tx,
             endpoint,
@@ -238,6 +243,13 @@ impl Engine {
     /// True while any transfer is moving or verifying data.
     pub fn watch_active(&self) -> watch::Receiver<bool> {
         self.inner.active_tx.subscribe()
+    }
+
+    /// Tests only: from now on every connection counts as relayed (or not),
+    /// to check what happens without a real relay.
+    #[doc(hidden)]
+    pub fn pretend_relay(&self, on: bool) {
+        self.inner.pretend_relay.store(on, Ordering::Relaxed);
     }
 
     /// Records whether the service is holding the keep-awake guard.
@@ -391,6 +403,9 @@ impl Inner {
                 meter.map(|m| m.samples()).unwrap_or_default()
             },
             conn: l.and_then(|l| l.conn.clone()).or_else(|| row.conn.clone()),
+            relay_question: l
+                .and_then(|l| l.relay_question.clone())
+                .filter(|_| !row.status.is_terminal() && row.status != TransferStatus::Paused),
             error: row.error.clone(),
             note: if row.status.is_terminal() {
                 None
@@ -511,6 +526,25 @@ impl Inner {
                 return;
             }
             l.note = note;
+        }
+        self.emit_transfer(id);
+    }
+
+    /// Asks (or stops asking) the user whether to use a relay.
+    pub fn set_relay_question(&self, id: &str, question: Option<ConnInfo>) {
+        {
+            let mut live = self.live();
+            let l = live.entry(id.to_owned()).or_default();
+            if l.relay_question == question {
+                return;
+            }
+            if question.is_some() {
+                tracing::info!(
+                    transfer = id,
+                    "no direct connection; asking about the relay"
+                );
+            }
+            l.relay_question = question;
         }
         self.emit_transfer(id);
     }

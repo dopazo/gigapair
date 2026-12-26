@@ -130,6 +130,7 @@ mod tests {
             stats: None,
             speed_samples: Vec::new(),
             conn: None,
+            relay_question: None,
             error: None,
             note: None,
             dest_dir: None,

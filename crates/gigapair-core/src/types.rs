@@ -192,6 +192,11 @@ pub struct TransferInfo {
     #[serde(default)]
     pub speed_samples: Vec<u64>,
     pub conn: Option<ConnInfo>,
+    /// Sender: no direct connection could be made, and the transfer waits
+    /// for the user to allow this relay (`Request::Relay`). It still starts
+    /// on its own if a direct connection appears.
+    #[serde(default)]
+    pub relay_question: Option<ConnInfo>,
     pub error: Option<String>,
     /// Short note about what the transfer is waiting for.
     pub note: Option<String>,
