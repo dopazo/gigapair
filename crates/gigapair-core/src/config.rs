@@ -90,7 +90,8 @@ pub struct Config {
     pub upload_limit_kib: Option<u64>,
     /// Congestion control for what this device sends over its local network.
     pub congestion_local: Congestion,
-    /// The same over the internet or a relay.
+    /// The same over the internet or a relay. Cubic until noq fixes BBR, which
+    /// can get stuck near zero after idle time (see docs/transfer-protocol.md).
     pub congestion_internet: Congestion,
     /// Read each received file back from disk before finishing it, on top of
     /// the checks made while it arrives.
@@ -118,7 +119,7 @@ impl Default for Config {
             discovery: true,
             upload_limit_kib: None,
             congestion_local: Congestion::Cubic,
-            congestion_internet: Congestion::Bbr,
+            congestion_internet: Congestion::Cubic,
             verify_on_disk: false,
             max_parallel_downloads: 1,
             key_storage: KeyStorage::Auto,
@@ -408,11 +409,11 @@ auto_accept = true
         c.set("upload_limit_kib", "2048").unwrap();
         let get = |c: &Config, key| c.get(key).unwrap().unwrap();
         assert_eq!(get(&c, "congestion_local"), "cubic");
-        assert_eq!(get(&c, "congestion_internet"), "bbr");
+        assert_eq!(get(&c, "congestion_internet"), "cubic");
         c.set("congestion_local", "BBR").unwrap();
-        c.set("congestion_internet", "cubic").unwrap();
+        c.set("congestion_internet", "bbr").unwrap();
         assert_eq!(c.congestion_local, Congestion::Bbr);
-        assert_eq!(c.congestion_internet, Congestion::Cubic);
+        assert_eq!(c.congestion_internet, Congestion::Bbr);
         assert!(c.set("congestion_local", "reno").is_err());
         // Files from before the setting was split still load.
         let old: Config = toml::from_str("congestion = \"cubic\"").unwrap();

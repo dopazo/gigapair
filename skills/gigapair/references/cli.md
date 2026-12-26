@@ -151,7 +151,7 @@ Pick the polling interval from the ETA; a large transfer needs no checks every f
 | `discovery` | on/off | on | Publish this device's relay URL (not its IP) so contacts find it after a network change. Restart to apply |
 | `upload_limit_kib` | KiB/s, `0` for none | none | `20000` ≈ 20 MB/s |
 | `congestion_local` | `cubic`, `bbr` | `cubic` | How this device paces what it sends to a contact on the same network (detected per connection). `bbr` may help if that Wi-Fi loses packets. Restart to apply |
-| `congestion_internet` | `cubic`, `bbr` | `bbr` | The same over the internet or a relay. Restart to apply |
+| `congestion_internet` | `cubic`, `bbr` | `cubic` (`bbr` up to 0.1.0-beta.8) | The same over the internet or a relay. `bbr` may help if the connection loses packets, but it can get stuck at very low speeds. Restart to apply |
 | `verify_on_disk` | on/off | off | Receiver: read each finished file back from disk and hash it again. Every byte is already checked on arrival; this also catches disk write errors, at the cost of one more full read |
 | `max_parallel_downloads` | 1–8 | 1 | Incoming transfers downloading at once. Lowering it needs a restart |
 | `key_storage` | `auto`, `keyring`, `file` | `auto` | Where the node key lives. Restart to apply |

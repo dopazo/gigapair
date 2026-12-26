@@ -156,8 +156,7 @@ pub const SETTINGS_DISCOVERY_TEXT: &str = "Publishes only the address of your re
 pub const SETTINGS_RELAY_TEXT: &str = "Leave it empty for the public n0 relays";
 pub const SETTINGS_CONGESTION_LOCAL_TEXT: &str =
     "Cubic suits a good local network. Try BBR if your Wi-Fi loses packets.";
-pub const SETTINGS_CONGESTION_INTERNET_TEXT: &str =
-    "BBR suits long distances and connections that lose packets";
+pub const SETTINGS_CONGESTION_INTERNET_TEXT: &str = "Cubic is the safe choice. BBR can be faster if the connection loses packets, but it sometimes gets stuck at very low speeds.";
 pub const RESTART_TITLE: &str = "Restart the service to apply your changes";
 pub const RESTART_TEXT: &str = "Transfers pause for a few seconds and continue on their own.";
 pub const RESTART_NOW: &str = "Restart now";

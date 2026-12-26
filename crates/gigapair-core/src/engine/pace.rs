@@ -243,7 +243,10 @@ mod tests {
 
     #[test]
     fn controller_follows_the_network() {
-        let pace = Pace::new(&Config::default());
+        let pace = Pace::new(&Config {
+            congestion_internet: Congestion::Bbr,
+            ..Config::default()
+        });
         let now = Instant::now();
         let mut c = Arc::new(PaceFactory(pace.clone())).build(now, 1200);
         // Only BBR sets its own pacing rate.
