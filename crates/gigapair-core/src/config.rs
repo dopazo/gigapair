@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::lang::Language;
+
 /// Where the node's private key is kept (RNF-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,6 +84,9 @@ pub struct Config {
     pub close_to_tray: bool,
     /// Colour scheme of the desktop app. Only the desktop app reads it.
     pub theme: Theme,
+    /// Language of the desktop app and the notifications. The CLI is always
+    /// in English.
+    pub language: Language,
     /// Refuse to move data through a relay (fail rather than relay).
     pub direct_only: bool,
     /// When no direct connection can be made, ask before sending through a
@@ -121,6 +126,7 @@ impl Default for Config {
             sounds: true,
             close_to_tray: true,
             theme: Theme::System,
+            language: Language::System,
             direct_only: false,
             ask_before_relay: true,
             relay_url: None,
@@ -176,6 +182,7 @@ pub const KEYS: &[&str] = &[
     "sounds",
     "close_to_tray",
     "theme",
+    "language",
     "direct_only",
     "ask_before_relay",
     "relay_url",
@@ -271,6 +278,7 @@ impl Config {
                 }
                 .to_owned(),
             ),
+            "language" => Some(self.language.as_str().to_owned()),
             "direct_only" => Some(self.direct_only.to_string()),
             "ask_before_relay" => Some(self.ask_before_relay.to_string()),
             "relay_url" => self.relay_url.clone(),
@@ -326,6 +334,10 @@ impl Config {
                     "dark" => Theme::Dark,
                     _ => return Err(invalid("use system, light or dark")),
                 }
+            }
+            "language" => {
+                self.language =
+                    Language::parse(value).ok_or_else(|| invalid("use system, en or es"))?
             }
             "direct_only" => self.direct_only = boolean(value)?,
             "ask_before_relay" => self.ask_before_relay = boolean(value)?,
@@ -462,6 +474,9 @@ auto_accept = true
         c.set("theme", "dark").unwrap();
         assert_eq!(c.get("theme").unwrap().as_deref(), Some("dark"));
         assert!(c.set("theme", "blue").is_err());
+        assert_eq!(c.get("language").unwrap().as_deref(), Some("system"));
+        c.set("language", "es").unwrap();
+        assert!(c.set("language", "fr").is_err());
         c.set("direct_only", "on").unwrap();
         c.set("upload_limit_kib", "2048").unwrap();
         assert!(c.sounds, "on by default");

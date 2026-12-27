@@ -3,10 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gigapair_core::api::{Event, RELAY_NOTICE};
+use gigapair_core::api::Event;
 use gigapair_core::engine::Engine;
+use gigapair_core::lang::{self, pick};
 use gigapair_core::types::{Direction, TransferStatus, format_bytes};
 use tokio::sync::broadcast::error::RecvError;
+
+use crate::strings as s;
 
 pub fn spawn(engine: Engine) {
     tokio::spawn(async move {
@@ -22,56 +25,44 @@ pub fn spawn(engine: Engine) {
             if !engine.config().notifications {
                 continue;
             }
+            lang::set(engine.config().language);
             match ev {
                 Event::IncomingRequest(t) => show(
-                    "Incoming transfer",
-                    &format!(
-                        "{} wants to send you {} ({}). Open Gigapair to accept.",
-                        t.peer_name,
-                        t.label,
-                        format_bytes(t.total_bytes)
-                    ),
+                    pick("Incoming transfer", "Transferencia entrante"),
+                    &s::incoming(&t),
                 ),
                 Event::PairRequest(p) => show(
-                    "Pairing request",
-                    &format!(
-                        "{} used your pairing code. Check that both devices show: {}",
-                        p.remote_name, p.fingerprint
-                    ),
+                    pick("Pairing request", "Solicitud de vinculación"),
+                    &s::pairing(&p.remote_name, &p.fingerprint),
                 ),
-                Event::RelayFirstUse { .. } => show("Transfer via relay", RELAY_NOTICE),
+                Event::RelayFirstUse { .. } => show(
+                    pick("Transfer via relay", "Transferencia por un relay"),
+                    s::relay_notice(),
+                ),
                 Event::Transfer(t) => {
+                    let label = lang::label(&t.label);
                     if t.relay_question.is_none() {
                         asked.remove(&t.id);
                     } else if asked.insert(t.id.clone()) {
-                        show(
-                            &format!("No direct connection to {}", t.peer_name),
-                            &format!(
-                                "{} is waiting. Open Gigapair to check the connection or send it through a relay anyway.",
-                                t.label
-                            ),
-                        );
+                        show(&s::no_direct(&t.peer_name), &s::relay_question(&label));
                     }
                     let prev = last.insert(t.id.clone(), t.status);
                     if prev == Some(t.status) || prev.is_none() && t.status.is_terminal() {
                         continue;
                     }
-                    let verb = match t.direction {
-                        Direction::Send => "Sent",
-                        Direction::Receive => "Received",
-                    };
+                    let error = t.error.as_deref().map(lang::message);
                     match t.status {
                         TransferStatus::Completed => show(
-                            &format!("{verb} {}", t.label),
+                            &s::completed(t.direction, &label),
                             &format!("{} · {}", format_bytes(t.total_bytes), t.peer_name),
                         ),
                         TransferStatus::Failed => show(
-                            &format!("Transfer failed: {}", t.label),
-                            t.error.as_deref().unwrap_or("Unknown error"),
+                            &s::failed(&label),
+                            &error.unwrap_or(pick("Unknown error", "Error desconocido").into()),
                         ),
                         TransferStatus::Rejected if t.direction == Direction::Send => show(
-                            &format!("{} declined {}", t.peer_name, t.label),
-                            t.error.as_deref().unwrap_or(""),
+                            &s::declined(&t.peer_name, &label),
+                            &error.unwrap_or_default(),
                         ),
                         _ => {}
                     }

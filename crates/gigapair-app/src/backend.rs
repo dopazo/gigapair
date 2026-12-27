@@ -71,7 +71,7 @@ impl Backend {
     pub fn call(&self, req: Request) -> oneshot::Receiver<Result<Response, String>> {
         let (tx, rx) = oneshot::channel();
         if let Err(mpsc::error::SendError((_, tx))) = self.tx.send((req, tx)) {
-            let _ = tx.send(Err("the connection to the service is closed".into()));
+            let _ = tx.send(Err(crate::strings::connection_lost().into()));
         }
         rx
     }
@@ -101,7 +101,7 @@ async fn requests_loop(dirs: AppDirs, mut rx: mpsc::UnboundedReceiver<Job>) {
             continue;
         }
         if RESETTING.load(Ordering::SeqCst) {
-            let _ = reply.send(Err(DATA_DELETED.into()));
+            let _ = reply.send(Err(crate::strings::data_deleted().into()));
             continue;
         }
         // Waits on GitHub (up to the check's timeout): on a connection of
@@ -149,8 +149,6 @@ async fn requests_loop(dirs: AppDirs, mut rx: mpsc::UnboundedReceiver<Job>) {
         let _ = reply.send(result);
     }
 }
-
-const DATA_DELETED: &str = "Gigapair's data was deleted from this device";
 
 async fn events_loop(dirs: AppDirs, tx: mpsc::UnboundedSender<BackendMsg>) {
     loop {

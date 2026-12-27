@@ -7,15 +7,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gigapair_core::api::{
-    Event, RELAY_NOTICE, Request, Response, StatusInfo, relay_advice, relay_in_use,
-};
+use gigapair_core::api::{Event, Request, Response, StatusInfo};
 use gigapair_core::dirs::AppDirs;
+use gigapair_core::lang::{self, Lang, Language};
 use gigapair_core::types::{
     ConnInfo, ConnKind, Contact, Direction, PendingPair, TransferDetails, TransferInfo,
     TransferStatus, format_bytes, format_duration, now_secs,
 };
 use gigapair_core::update::UpdateInfo;
+use gpui_kit::base::input as edit;
 use gpui_kit::base::{SelectableText, TextSelection};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -161,13 +161,13 @@ impl GigapairApp {
         };
 
         let code_input = input(s::CODE_PLACEHOLDER, window, cx);
-        let rename_input = input(s::NAME_PLACEHOLDER, window, cx);
-        let device_input = input(s::SETTINGS_DEVICE, window, cx);
+        let rename_input = input(s::name_placeholder(), window, cx);
+        let device_input = input(s::settings_device(), window, cx);
         let relay_input = input("https://relay.example.com", window, cx);
-        let limit_input = input(s::NO_LIMIT, window, cx);
+        let limit_input = input(s::no_limit(), window, cx);
         let history_search = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(s::SEARCH_HISTORY)
+                .placeholder(s::search_history())
                 .clean_on_escape()
         });
 
@@ -284,7 +284,7 @@ impl GigapairApp {
         cx.spawn_in(window, async move |this, cx| {
             let result = rx
                 .await
-                .unwrap_or_else(|_| Err("the service connection was lost".into()));
+                .unwrap_or_else(|_| Err(s::connection_lost().into()));
             let _ = this.update_in(cx, |app, window, cx| match result {
                 Ok(resp) => done(app, resp, window, cx),
                 Err(msg) => app.notify_error(msg, window, cx),
@@ -302,11 +302,11 @@ impl GigapairApp {
         cx.spawn_in(window, async move |this, cx| {
             let result = rx
                 .await
-                .unwrap_or_else(|_| Err("the service connection was lost".into()));
+                .unwrap_or_else(|_| Err(s::connection_lost().into()));
             let _ = this.update(cx, |app, cx| {
                 app.update = match result {
                     Ok(Response::Update(info)) => UpdateCheck::Done(info),
-                    Ok(other) => UpdateCheck::Failed(format!("unexpected reply: {other:?}")),
+                    Ok(other) => UpdateCheck::Failed(s::unexpected_reply(&other)),
                     Err(msg) => {
                         tracing::warn!("update check failed: {msg}");
                         UpdateCheck::Failed(msg)
@@ -325,7 +325,7 @@ impl GigapairApp {
 
     fn notify_error(&mut self, msg: String, window: &mut Window, cx: &mut Context<Self>) {
         tracing::warn!("shown to the user: {msg}");
-        window.push_notification(Notification::error(msg), cx);
+        window.push_notification(Notification::error(lang::message(&msg).into_owned()), cx);
         cx.notify();
     }
 
@@ -424,6 +424,8 @@ impl GigapairApp {
                     shell::set_close_to_tray(close_to_tray, cx);
                     shell::set_sounds(app.config_bool("sounds"), cx);
                     apply_theme(&app.config_str("theme"), window, cx);
+                    let language = Language::parse(&app.config_str("language"));
+                    app.set_language(language.unwrap_or_default(), window, cx);
                     let relay = app.config_str("relay_url");
                     let limit = app.config_str("upload_limit_kib");
                     app.relay_input
@@ -434,6 +436,24 @@ impl GigapairApp {
                 }
             },
         );
+    }
+
+    /// Shows the app in `language`: the texts are read at each render, but the
+    /// tray and the fields' placeholders keep theirs until told.
+    fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
+        if !shell::set_language(language, cx) {
+            return;
+        }
+        let mut fields: Vec<_> = std::iter::once(&self.rename_input)
+            .chain(self.pair_name_inputs.values())
+            .map(|i| (i.clone(), s::name_placeholder()))
+            .collect();
+        fields.push((self.device_input.clone(), s::settings_device()));
+        fields.push((self.limit_input.clone(), s::no_limit()));
+        fields.push((self.history_search.clone(), s::search_history()));
+        for (input, placeholder) in fields {
+            input.update(cx, |i, cx| i.set_placeholder(placeholder, window, cx));
+        }
     }
 
     fn config_bool(&self, key: &str) -> bool {
@@ -515,7 +535,11 @@ impl GigapairApp {
             Event::Transfer(t) => self.upsert_transfer(t),
             Event::IncomingRequest(t) => {
                 window.push_notification(
-                    Notification::info(s::incoming_request(&t.peer_name, &t.label, t.total_bytes)),
+                    Notification::info(s::incoming_request(
+                        &t.peer_name,
+                        &lang::label(&t.label),
+                        t.total_bytes,
+                    )),
                     cx,
                 );
                 self.upsert_transfer(t);
@@ -540,7 +564,10 @@ impl GigapairApp {
             }
             Event::KeepAwake { .. } => self.load_status(window, cx),
             Event::Notice { message } => {
-                window.push_notification(Notification::info(message), cx);
+                window.push_notification(
+                    Notification::info(lang::message(&message).into_owned()),
+                    cx,
+                );
             }
             // The shell quits the app.
             Event::Reset => {}
@@ -565,7 +592,7 @@ impl GigapairApp {
             let name = p.remote_name.clone();
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder(s::NAME_PLACEHOLDER)
+                    .placeholder(s::name_placeholder())
                     .default_value(name)
             });
             let id = p.id.clone();
@@ -798,7 +825,7 @@ impl GigapairApp {
         cx.spawn_in(window, async move |this, cx| {
             let result = rx
                 .await
-                .unwrap_or_else(|_| Err("the service connection was lost".into()));
+                .unwrap_or_else(|_| Err(s::connection_lost().into()));
             let _ = this.update_in(cx, |app, window, cx| {
                 match result {
                     Ok(Response::PendingPair(p)) => {
@@ -808,10 +835,10 @@ impl GigapairApp {
                         app.code_input
                             .update(cx, |i, cx| i.set_value("", window, cx));
                     }
-                    Ok(other) => app.code_error = Some(format!("Unexpected reply: {other:?}")),
+                    Ok(other) => app.code_error = Some(s::sentence(&s::unexpected_reply(&other))),
                     Err(msg) => {
                         tracing::warn!("pairing failed: {msg}");
-                        app.code_error = Some(s::sentence(&msg));
+                        app.code_error = Some(s::sentence(&lang::message(&msg)));
                     }
                 }
                 cx.notify();
@@ -897,7 +924,7 @@ impl GigapairApp {
                 self.limit_input.update(cx, |i, cx| {
                     i.set_value(limit_from_kib(&current), window, cx)
                 });
-                self.notify_error(s::BAD_LIMIT.into(), window, cx);
+                self.notify_error(s::bad_limit().into(), window, cx);
             }
         }
     }
@@ -918,7 +945,7 @@ impl GigapairApp {
             window,
             cx,
             |app, _, window, cx| {
-                window.push_notification(Notification::success(s::SAVED), cx);
+                window.push_notification(Notification::success(s::saved()), cx);
                 app.load_config(window, cx);
                 app.load_status(window, cx);
             },
@@ -964,7 +991,7 @@ impl GigapairApp {
         cx.spawn_in(window, async move |this, cx| {
             let result = rx
                 .await
-                .unwrap_or_else(|_| Err("the service connection was lost".into()));
+                .unwrap_or_else(|_| Err(s::connection_lost().into()));
             let _ = this.update_in(cx, |app, window, cx| {
                 match result {
                     Ok(Response::Details(d)) => {
@@ -977,7 +1004,7 @@ impl GigapairApp {
                         app.expanded.remove(&id);
                         let msg = match other {
                             Err(msg) => msg,
-                            Ok(r) => format!("unexpected reply: {r:?}"),
+                            Ok(r) => s::unexpected_reply(&r),
                         };
                         app.notify_error(msg, window, cx);
                     }
@@ -996,7 +1023,7 @@ impl GigapairApp {
             move |app, _, window, cx| {
                 app.history.retain(|t| t.id != id);
                 app.expanded.remove(&id);
-                window.push_notification(Notification::success(s::REMOVED_FROM_HISTORY), cx);
+                window.push_notification(Notification::success(s::removed_from_history()), cx);
                 cx.notify();
             },
         );
@@ -1053,7 +1080,7 @@ impl GigapairApp {
                     .and_then(|d| {
                         gigapair_core::service::install(&exe, &d.logs).map_err(|e| e.to_string())
                     }),
-                None => Err("gigapaird was not found next to the app".into()),
+                None => Err(s::no_service_program().into()),
             }
         } else {
             gigapair_core::service::uninstall().map_err(|e| e.to_string())
@@ -1113,7 +1140,7 @@ impl GigapairApp {
                             ),
                     ),
             )
-            .child(small_label(s::CONTACTS, &p).mx(px(6.)).my(px(4.)));
+            .child(small_label(s::contacts(), &p).mx(px(6.)).my(px(4.)));
 
         if self.contacts.is_empty() {
             col = col.child(
@@ -1122,7 +1149,7 @@ impl GigapairApp {
                     .py(px(4.))
                     .text_size(px(12.))
                     .text_color(p.ink_3)
-                    .child(text(s::NO_CONTACTS)),
+                    .child(text(s::no_contacts())),
             );
         }
         for c in &self.contacts {
@@ -1264,7 +1291,7 @@ impl GigapairApp {
             .child(nav(
                 "nav-add",
                 style::icon::NAV_ADD,
-                s::ADD_CONTACT,
+                s::add_contact(),
                 Page::AddContact,
                 self,
                 cx,
@@ -1273,7 +1300,7 @@ impl GigapairApp {
             .child(nav(
                 "nav-history",
                 style::icon::NAV_HISTORY,
-                s::HISTORY,
+                s::history(),
                 Page::History,
                 self,
                 cx,
@@ -1281,7 +1308,7 @@ impl GigapairApp {
             .child(nav(
                 "nav-settings",
                 style::icon::NAV_SETTINGS,
-                s::SETTINGS,
+                s::settings(),
                 Page::Settings,
                 self,
                 cx,
@@ -1298,7 +1325,7 @@ impl GigapairApp {
                     .text_size(px(12.))
                     .text_color(p.ink_2)
                     .child(glyph(style::icon::AWAKE, 13., p.ink_2))
-                    .child(text(s::KEEPING_AWAKE)),
+                    .child(text(s::keeping_awake())),
             );
         }
         col
@@ -1319,9 +1346,9 @@ impl GigapairApp {
             })
             .collect();
         if list.iter().any(|t| t.relay_question.is_some()) {
-            return (s::NOT_DIRECT_SHORT.to_owned(), None);
+            return (s::not_direct_short().to_owned(), None);
         }
-        let idle = if c.online { s::ONLINE } else { s::OFFLINE };
+        let idle = if c.online { s::online() } else { s::offline() };
         // One moving right now says more than one that waits.
         let Some(first) = list
             .iter()
@@ -1345,7 +1372,7 @@ impl GigapairApp {
             (TransferStatus::Transferring, _) => {
                 s::moving_line(first.direction, &format!("{}%", percent.floor()))
             }
-            (status, _) if c.online => format!("{}, {}%", status.label(), percent.floor()),
+            (status, _) if c.online => format!("{}, {}%", s::status(status), percent.floor()),
             _ => format!("{idle}, {}%", percent.floor()),
         };
         (line, Some((percent, live)))
@@ -1363,7 +1390,7 @@ impl GigapairApp {
             .gap(px(4.))
             .child(
                 Button::new(SharedString::from(format!("pause-{id}")))
-                    .label(if paused { s::RESUME } else { s::PAUSE })
+                    .label(if paused { s::resume() } else { s::pause() })
                     .on_click(cx.listener(move |app, _, window, cx| {
                         let req = if paused {
                             Request::Resume { id: a.clone() }
@@ -1375,7 +1402,7 @@ impl GigapairApp {
             )
             .child(
                 Button::new(SharedString::from(format!("cancel-{id}")))
-                    .label(s::CANCEL)
+                    .label(s::cancel())
                     .ghost()
                     .on_click(cx.listener(move |app, _, window, cx| {
                         if loses_data {
@@ -1393,8 +1420,8 @@ impl GigapairApp {
     fn history_action(&self, t: &TransferInfo, cx: &mut Context<Self>) -> Option<Button> {
         let id = t.id.clone();
         let retry = match t.direction {
-            Direction::Send if t.status != TransferStatus::Completed => Some(s::SEND_AGAIN),
-            Direction::Receive if t.status == TransferStatus::Failed => Some(s::RETRY),
+            Direction::Send if t.status != TransferStatus::Completed => Some(s::send_again()),
+            Direction::Receive if t.status == TransferStatus::Failed => Some(s::retry()),
             _ => None,
         };
         if let Some(label) = retry {
@@ -1412,7 +1439,7 @@ impl GigapairApp {
         let shown = t.clone();
         Some(
             Button::new(SharedString::from(format!("show-{id}")))
-                .label(s::SHOW_IN_FOLDER)
+                .label(s::show_in_folder())
                 .on_click(
                     cx.listener(move |app, _, window, cx| app.show_in_folder(&shown, window, cx)),
                 ),
@@ -1447,7 +1474,10 @@ impl GigapairApp {
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if waiting { p.ink_2 } else { p.ink })
-                            .child(selectable(format!("label-{id}"), t.label.clone())),
+                            .child(selectable(
+                                format!("label-{id}"),
+                                lang::label(&t.label).into_owned(),
+                            )),
                     )
                     .child(
                         h_flex()
@@ -1464,13 +1494,13 @@ impl GigapairApp {
 
         // The headline: time left while moving, otherwise what it waits for.
         let headline = match t.eta_secs.filter(|_| moving) {
-            _ if t.relay_question.is_some() => s::NOT_SENDING.to_owned(),
+            _ if t.relay_question.is_some() => s::not_sending().to_owned(),
             Some(eta) => s::time_left(&format_duration(eta)),
             None if moving && t.speed_bps == 0 && !t.speed_samples.is_empty() => {
-                s::NO_DATA.to_owned()
+                s::no_data().to_owned()
             }
-            None if moving => s::ESTIMATING.to_owned(),
-            None => status.label().to_owned(),
+            None if moving => s::estimating().to_owned(),
+            None => s::status(status).to_owned(),
         };
         let mut figures = h_flex()
             .flex_wrap()
@@ -1489,7 +1519,7 @@ impl GigapairApp {
         if moving {
             figures = figures.child(figure(
                 format!("now-{id}"),
-                s::SPEED_NOW,
+                s::speed_now(),
                 per_second(t.speed_bps),
                 &p,
             ));
@@ -1500,13 +1530,13 @@ impl GigapairApp {
             figures = figures
                 .child(figure(
                     format!("avg-{id}"),
-                    s::SPEED_AVERAGE,
+                    s::speed_average(),
                     per_second(st.avg_bps),
                     &p,
                 ))
                 .child(figure(
                     format!("peak-{id}"),
-                    s::SPEED_PEAK,
+                    s::speed_peak(),
                     per_second(st.peak_bps),
                     &p,
                 ));
@@ -1515,15 +1545,15 @@ impl GigapairApp {
             let (done, of) = amount_parts(Some(t.done_bytes), t.total_bytes);
             (
                 match t.direction {
-                    Direction::Send => s::FILTER_SENT,
-                    Direction::Receive => s::FILTER_RECEIVED,
+                    Direction::Send => s::amount_sent(),
+                    Direction::Receive => s::amount_received(),
                 },
                 format!("{done} {of}, {}%", t.percent().floor()),
             )
         } else if mode.is_some() {
-            (s::CHECKED, format!("{}%", t.percent().floor()))
+            (s::checked(), format!("{}%", t.percent().floor()))
         } else {
-            (s::SIZE, format_bytes(t.total_bytes))
+            (s::size(), format_bytes(t.total_bytes))
         };
         figures =
             figures
@@ -1534,7 +1564,7 @@ impl GigapairApp {
             .conn
             .as_ref()
             .filter(|c| c.kind == ConnKind::Relay && t.relay_question.is_none())
-            .map(|c| relay_in_use(&t.peer_name, c.same_network));
+            .map(|c| s::relay_in_use(&t.peer_name, c.same_network));
         let line = |key: &str, color: Hsla, content: String| {
             div()
                 .text_size(px(12.))
@@ -1559,8 +1589,12 @@ impl GigapairApp {
             .when_some(mode, |d, mode| d.child(strip(t.percent(), mode, &p)))
             .child(figures)
             .when_some(hint, |d, hint| d.child(line("hint", p.ink_2, hint)))
-            .when_some(t.note.clone(), |d, n| d.child(line("note", p.ink_2, n)))
-            .when_some(t.error.clone(), |d, e| d.child(line("error", p.danger, e)))
+            .when_some(t.note.as_deref().map(shown), |d, n| {
+                d.child(line("note", p.ink_2, n))
+            })
+            .when_some(t.error.as_deref().map(shown), |d, e| {
+                d.child(line("error", p.danger, e))
+            })
             .when(self.cancel_asked.as_deref() == Some(id), |d| {
                 d.child(self.render_cancel_question(t, cx))
             })
@@ -1577,7 +1611,7 @@ impl GigapairApp {
     ) -> Div {
         let p = Palette::get(cx);
         let (retry, allow) = (t.id.clone(), t.id.clone());
-        let why = relay_advice(&t.peer_name, relay.same_network);
+        let why = s::relay_advice(&t.peer_name, relay.same_network);
         let small = |id: &str, content: String| {
             div()
                 .text_size(px(12.))
@@ -1615,7 +1649,7 @@ impl GigapairApp {
                             )),
                     )
                     .child(small("why", why))
-                    .child(small("auto", s::RELAY_KEEPS_TRYING.to_owned()))
+                    .child(small("auto", s::relay_keeps_trying().to_owned()))
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -1623,7 +1657,7 @@ impl GigapairApp {
                             .mt(px(4.))
                             .child(
                                 Button::new(SharedString::from(format!("relay-retry-{}", t.id)))
-                                    .label(s::RELAY_LOOK_AGAIN)
+                                    .label(s::relay_look_again())
                                     .primary()
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.act(
@@ -1638,7 +1672,7 @@ impl GigapairApp {
                             )
                             .child(
                                 Button::new(SharedString::from(format!("relay-allow-{}", t.id)))
-                                    .label(s::RELAY_ANYWAY)
+                                    .label(s::relay_anyway())
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.act(
                                             Request::Relay {
@@ -1653,9 +1687,9 @@ impl GigapairApp {
                             .child(
                                 Button::new(SharedString::from(format!("relay-help-{}", t.id)))
                                     .label(if self.relay_help_open {
-                                        s::RELAY_HELP_HIDE
+                                        s::relay_help_hide()
                                     } else {
-                                        s::RELAY_HELP
+                                        s::relay_help()
                                     })
                                     .ghost()
                                     .on_click(cx.listener(|app, _, _, cx| {
@@ -1674,16 +1708,16 @@ impl GigapairApp {
     fn render_cancel_question(&self, t: &TransferInfo, cx: &mut Context<Self>) -> Div {
         let id = t.id.clone();
         question(
-            s::CANCEL_TITLE.to_owned(),
+            s::cancel_title().to_owned(),
             s::cancel_text(t.direction, &t.peer_name, t.done_bytes),
             Button::new("cancel-keep")
-                .label(s::KEEP_GOING)
+                .label(s::keep_going())
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.cancel_asked = None;
                     cx.notify();
                 })),
             Button::new("cancel-confirm")
-                .label(s::CANCEL_CONFIRM)
+                .label(s::cancel_confirm())
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.cancel_asked = None;
                     app.act(Request::Cancel { id: id.clone() }, window, cx);
@@ -1719,12 +1753,15 @@ impl GigapairApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(selectable(format!("from-{}", t.id), t.peer_name.clone())),
             )
-            .child(selectable(format!("wants-{}", t.id), s::WANTS_TO_SEND))
+            .child(selectable(format!("wants-{}", t.id), s::wants_to_send()))
             .child(
                 div()
                     .min_w_0()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(selectable(format!("label-{}", t.id), t.label.clone())),
+                    .child(selectable(
+                        format!("label-{}", t.id),
+                        lang::label(&t.label).into_owned(),
+                    )),
             )
             .child(
                 div()
@@ -1745,7 +1782,7 @@ impl GigapairApp {
             .gap_y(px(6.))
             .child(
                 Button::new(SharedString::from(format!("reject-{id}")))
-                    .label(s::REJECT)
+                    .label(s::reject())
                     .custom(reject_style)
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.act(Request::Reject { id: c.clone() }, window, cx)
@@ -1753,7 +1790,7 @@ impl GigapairApp {
             )
             .child(
                 Button::new(SharedString::from(format!("accept-to-{id}")))
-                    .label(s::ACCEPT_TO)
+                    .label(s::accept_to())
                     .custom(plain_style)
                     .border_1()
                     .border_color(p.bg.opacity(0.35))
@@ -1763,7 +1800,7 @@ impl GigapairApp {
             )
             .child(
                 Button::new(SharedString::from(format!("accept-{id}")))
-                    .label(s::ACCEPT)
+                    .label(s::accept())
                     .primary()
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.act(
@@ -1875,7 +1912,7 @@ impl GigapairApp {
 
     fn render_contact_page(&mut self, node_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(c) = self.contacts.iter().find(|c| c.node_id == node_id).cloned() else {
-            return div().child(text(s::SELECT_CONTACT)).into_any_element();
+            return div().child(text(s::select_contact())).into_any_element();
         };
         let p = Palette::get(cx);
         let (id_files, id_folder) = (c.node_id.clone(), c.node_id.clone());
@@ -1883,15 +1920,15 @@ impl GigapairApp {
         let title: AnyElement = if self.renaming {
             h_flex()
                 .gap(px(6.))
-                .child(div().w(px(220.)).child(Input::new(&self.rename_input)))
+                .child(div().w(px(220.)).child(field(&self.rename_input)))
                 .child(
                     Button::new("rename-save")
-                        .label(s::SAVE)
+                        .label(s::save())
                         .on_click(cx.listener(|app, _, window, cx| app.save_rename(window, cx))),
                 )
                 .child(
                     Button::new("rename-cancel")
-                        .label(s::CANCEL)
+                        .label(s::cancel())
                         .ghost()
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.renaming = false;
@@ -1902,7 +1939,7 @@ impl GigapairApp {
         } else {
             page_title(&c.name, &p).into_any_element()
         };
-        let state = if c.online { s::ONLINE } else { s::OFFLINE };
+        let state = if c.online { s::online() } else { s::offline() };
         let head = h_flex()
             .gap(px(12.))
             .child(
@@ -1920,7 +1957,7 @@ impl GigapairApp {
                             .text_color(p.ink_2)
                             .child(online_dot(c.online, &p))
                             .child(text(state))
-                            .when(c.auto_accept, |d| d.child(text(s::AUTO_ACCEPT_ON))),
+                            .when(c.auto_accept, |d| d.child(text(s::auto_accept_on()))),
                     ),
             )
             .child(self.contact_menu(&c, cx));
@@ -1948,7 +1985,7 @@ impl GigapairApp {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(text(s::DROP_TITLE)),
+                            .child(text(s::drop_title())),
                     )
                     .when(c.online, |d| {
                         d.child(
@@ -1971,7 +2008,7 @@ impl GigapairApp {
                     .gap(px(6.))
                     .child(
                         Button::new("choose-folder")
-                            .label(s::CHOOSE_FOLDER)
+                            .label(s::choose_folder())
                             .tooltip(s::key_shift("O"))
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.pick_and_send(id_folder.clone(), true, window, cx)
@@ -1979,7 +2016,7 @@ impl GigapairApp {
                     )
                     .child(
                         Button::new("choose-files")
-                            .label(s::CHOOSE_FILES)
+                            .label(s::choose_files())
                             .primary()
                             .tooltip(s::key("O"))
                             .on_click(cx.listener(move |app, _, window, cx| {
@@ -2004,7 +2041,7 @@ impl GigapairApp {
     fn contact_menu(&self, c: &Contact, cx: &mut Context<Self>) -> impl IntoElement {
         let (app, c) = (cx.entity(), c.clone());
         Button::new("manage-contact")
-            .label(s::MANAGE_CONTACT)
+            .label(s::manage_contact())
             .dropdown_caret(true)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (rename, trust, remove) = (app.clone(), app.clone(), app.clone());
@@ -2015,7 +2052,7 @@ impl GigapairApp {
                     c.auto_accept,
                 );
                 menu.item(
-                    PopupMenuItem::new(s::RENAME).on_click(move |_, window, cx| {
+                    PopupMenuItem::new(s::rename()).on_click(move |_, window, cx| {
                         rename.update(cx, |app, cx| {
                             app.rename_input.update(cx, |i, cx| {
                                 i.set_value(name.clone(), window, cx);
@@ -2027,7 +2064,7 @@ impl GigapairApp {
                     }),
                 )
                 .item(
-                    PopupMenuItem::new(s::AUTO_ACCEPT_LABEL)
+                    PopupMenuItem::new(s::auto_accept_label())
                         .checked(auto)
                         .on_click(move |_, window, cx| {
                             trust.update(cx, |app, cx| {
@@ -2043,13 +2080,13 @@ impl GigapairApp {
                         }),
                 )
                 .item(
-                    PopupMenuItem::new(s::COPY_ID).on_click(move |_, window, cx| {
+                    PopupMenuItem::new(s::copy_id()).on_click(move |_, window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(node.clone()));
-                        window.push_notification(Notification::success(s::ID_COPIED), cx);
+                        window.push_notification(Notification::success(s::id_copied()), cx);
                     }),
                 )
                 .separator()
-                .item(PopupMenuItem::new(s::REMOVE).on_click(move |_, _, cx| {
+                .item(PopupMenuItem::new(s::remove()).on_click(move |_, _, cx| {
                     remove.update(cx, |app, cx| {
                         app.remove_armed = true;
                         cx.notify();
@@ -2063,15 +2100,15 @@ impl GigapairApp {
         let p = Palette::get(cx);
         question(
             s::remove_title(&c.name),
-            s::REMOVE_TEXT.to_owned(),
+            s::remove_text().to_owned(),
             Button::new("remove-keep")
-                .label(s::KEEP_CONTACT)
+                .label(s::keep_contact())
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.remove_armed = false;
                     cx.notify();
                 })),
             Button::new("remove-confirm")
-                .label(s::REMOVE_CONFIRM)
+                .label(s::remove_confirm())
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.remove_armed = false;
                     let name = name.clone();
@@ -2123,11 +2160,11 @@ impl GigapairApp {
             .child(
                 h_flex()
                     .gap(px(8.))
-                    .child(small_label(s::RECENT, &p))
+                    .child(small_label(s::recent(), &p))
                     .child(div().flex_1())
                     .child(
                         Button::new("see-all")
-                            .label(s::SEE_ALL)
+                            .label(s::see_all())
                             .ghost()
                             .small()
                             .on_click(cx.listener(move |app, _, window, cx| {
@@ -2156,12 +2193,12 @@ impl GigapairApp {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(text(s::CONFIRM_TITLE)),
+                    .child(text(s::confirm_title())),
             )
             .child(div().text_size(px(12.)).opacity(0.75).child(format!(
                 "{}: {}",
                 pp.remote_name,
-                s::CONFIRM_TEXT
+                s::confirm_text()
             )))
             .child(
                 div()
@@ -2179,7 +2216,7 @@ impl GigapairApp {
                     .rounded(px(6.))
                     .bg(p.surface)
                     .text_color(p.ink)
-                    .child(Input::new(input)),
+                    .child(field(input)),
             );
         }
         card.child(
@@ -2187,7 +2224,7 @@ impl GigapairApp {
                 .gap(px(6.))
                 .child(
                     Button::new(SharedString::from(format!("pair-ok-{}", pp.id)))
-                        .label(s::WORDS_MATCH)
+                        .label(s::words_match())
                         .primary()
                         .on_click(cx.listener(move |app, _, window, cx| {
                             app.confirm_pair(id_ok.clone(), window, cx)
@@ -2195,7 +2232,7 @@ impl GigapairApp {
                 )
                 .child(
                     Button::new(SharedString::from(format!("pair-no-{}", pp.id)))
-                        .label(s::REJECT)
+                        .label(s::reject())
                         .custom(
                             ButtonCustomVariant::new(cx)
                                 .color(gpui_kit::transparent_black())
@@ -2220,7 +2257,7 @@ impl GigapairApp {
         let mut col = v_flex()
             .gap(px(14.))
             .max_w(px(720.))
-            .child(page_title(s::PAIR_TITLE, &p));
+            .child(page_title(s::pair_title(), &p));
         if !self.pending_pairs.is_empty() {
             // The only thing to do now; the rest would distract.
             for pp in self.pending_pairs.clone() {
@@ -2230,21 +2267,27 @@ impl GigapairApp {
         }
         let have = self.have_code;
         col = col
-            .child(div().text_color(p.ink_2).child(text(s::PAIR_INTRO)))
+            .child(div().text_color(p.ink_2).child(text(s::pair_intro())))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(10.))
                     .child(
-                        choice_card("pair-start", s::PAIR_START, s::PAIR_START_TEXT, !have, &p)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.have_code = false;
-                                app.ensure_pair_code(window, cx);
-                                cx.notify();
-                            })),
+                        choice_card(
+                            "pair-start",
+                            s::pair_start(),
+                            s::pair_start_text(),
+                            !have,
+                            &p,
+                        )
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.have_code = false;
+                            app.ensure_pair_code(window, cx);
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        choice_card("pair-have", s::PAIR_HAVE, s::PAIR_HAVE_TEXT, have, &p)
+                        choice_card("pair-have", s::pair_have(), s::pair_have_text(), have, &p)
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.have_code = true;
                                 app.code_input.update(cx, |i, cx| i.focus(window, cx));
@@ -2270,7 +2313,7 @@ impl GigapairApp {
             div()
                 .text_size(px(12.))
                 .text_color(p.ink_2)
-                .child(text(s::PAIR_BOTH)),
+                .child(text(s::pair_both())),
         )
         .into_any_element()
     }
@@ -2286,13 +2329,13 @@ impl GigapairApp {
         let code: AnyElement = match self.pair_code.clone() {
             None => div()
                 .text_color(p.ink_2)
-                .child(text(s::LOADING))
+                .child(text(s::loading()))
                 .into_any_element(),
             Some((_, at)) if left(at) <= 0 => h_flex()
                 .flex_wrap()
                 .gap(px(10.))
-                .child(text(s::CODE_EXPIRED))
-                .child(renew("create-code", s::CREATE_CODE, cx).primary())
+                .child(text(s::code_expired()))
+                .child(renew("create-code", s::create_code(), cx).primary())
                 .into_any_element(),
             Some((code, at)) => {
                 let copy = code.clone();
@@ -2322,19 +2365,19 @@ impl GigapairApp {
                                     .gap(px(8.))
                                     .child(
                                         Button::new("copy-code")
-                                            .label(s::COPY_CODE)
+                                            .label(s::copy_code())
                                             .primary()
                                             .on_click(cx.listener(move |_, _, window, cx| {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     copy.clone(),
                                                 ));
                                                 window.push_notification(
-                                                    Notification::success(s::COPIED),
+                                                    Notification::success(s::copied()),
                                                     cx,
                                                 );
                                             })),
                                     )
-                                    .child(renew("new-code", s::NEW_CODE, cx).ghost())
+                                    .child(renew("new-code", s::new_code(), cx).ghost())
                                     .child(
                                         div()
                                             .text_size(px(12.))
@@ -2352,9 +2395,19 @@ impl GigapairApp {
             }
         };
         v_flex()
-            .child(step(1, s::STEP_COPY, code, p))
-            .child(step(2, s::STEP_PASTE, step_text(s::STEP_PASTE_TEXT, p), p))
-            .child(step(3, s::STEP_WORDS, step_text(s::STEP_WORDS_TEXT, p), p))
+            .child(step(1, s::step_copy(), code, p))
+            .child(step(
+                2,
+                s::step_paste(),
+                step_text(s::step_paste_text(), p),
+                p,
+            ))
+            .child(step(
+                3,
+                s::step_words(),
+                step_text(s::step_words_text(), p),
+                p,
+            ))
     }
 
     /// Steps for the device that got a code.
@@ -2371,11 +2424,11 @@ impl GigapairApp {
                             .when(self.code_error.is_some(), |d| {
                                 d.border_1().border_color(p.danger)
                             })
-                            .child(Input::new(&self.code_input)),
+                            .child(field(&self.code_input)),
                     )
                     .child(
                         Button::new("join")
-                            .label(s::CONNECT)
+                            .label(s::connect())
                             .primary()
                             .on_click(cx.listener(|app, _, window, cx| app.join_code(window, cx))),
                     ),
@@ -2388,8 +2441,13 @@ impl GigapairApp {
                     .child(selectable("code-error", e))
             }));
         v_flex()
-            .child(step(1, s::STEP_PASTE_HERE, field.into_any_element(), p))
-            .child(step(2, s::STEP_WORDS, step_text(s::STEP_WORDS_HERE, p), p))
+            .child(step(1, s::step_paste_here(), field.into_any_element(), p))
+            .child(step(
+                2,
+                s::step_words(),
+                step_text(s::step_words_here(), p),
+                p,
+            ))
     }
 
     /// One finished transfer: direction, name and contact, size, how it
@@ -2397,22 +2455,23 @@ impl GigapairApp {
     fn render_history_row(&self, t: &TransferInfo, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
         let percent = t.percent().floor();
+        let error = t.error.as_deref().map(shown);
         let (headline, detail, color) = match t.status {
-            TransferStatus::Completed => (s::COMPLETED.to_owned(), None, p.ink),
-            TransferStatus::Failed => (s::failed_at(percent), t.error.clone(), p.danger),
+            TransferStatus::Completed => (s::completed().to_owned(), None, p.ink),
+            TransferStatus::Failed => (s::failed_at(percent), error, p.danger),
             TransferStatus::Rejected => (
                 match t.direction {
                     Direction::Send => s::rejected_by(&t.peer_name),
-                    Direction::Receive => s::REJECTED_BY_YOU.to_owned(),
+                    Direction::Receive => s::rejected_by_you().to_owned(),
                 },
-                t.error.clone(),
+                error,
                 match t.direction {
                     Direction::Send => p.danger,
                     Direction::Receive => p.ink_2,
                 },
             ),
-            TransferStatus::Cancelled => (s::cancelled_at(percent), t.error.clone(), p.ink_2),
-            other => (other.label().to_owned(), t.error.clone(), p.ink_2),
+            TransferStatus::Cancelled => (s::cancelled_at(percent), error, p.ink_2),
+            other => (s::status(other).to_owned(), error, p.ink_2),
         };
         // "Rejected by Ana" is both the outcome and the stored reason.
         let detail = detail.filter(|d| *d != headline);
@@ -2429,11 +2488,10 @@ impl GigapairApp {
 
         let name = v_flex()
             .gap(px(2.))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(selectable(format!("label-{}", t.id), t.label.clone())),
-            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(selectable(
+                format!("label-{}", t.id),
+                lang::label(&t.label).into_owned(),
+            )))
             .child(
                 h_flex()
                     .gap(px(8.))
@@ -2495,7 +2553,11 @@ impl GigapairApp {
                 .children(self.history_action(t, cx))
                 .child(
                     Button::new(SharedString::from(format!("details-{}", t.id)))
-                        .label(if open { s::HIDE_DETAILS } else { s::DETAILS })
+                        .label(if open {
+                            s::hide_details()
+                        } else {
+                            s::details()
+                        })
                         .ghost()
                         .on_click(cx.listener(move |app, _, window, cx| {
                             app.toggle_details(id.clone(), window, cx)
@@ -2537,7 +2599,7 @@ impl GigapairApp {
             .text_size(px(12.))
             .text_color(p.ink_2);
         let Some(d) = details else {
-            return col.child(text(s::LOADING));
+            return col.child(text(s::loading()));
         };
         let heading = |label: String| {
             div()
@@ -2553,9 +2615,12 @@ impl GigapairApp {
                 let took =
                     format_duration(end.signed_duration_since(start).num_seconds().max(0) as u64);
                 Some(s::timing(
-                    &start.format("%-d %b %H:%M").to_string(),
-                    &end.format(if same_day { "%H:%M" } else { "%-d %b %H:%M" })
-                        .to_string(),
+                    &s::day_and_time(start),
+                    &if same_day {
+                        end.format("%H:%M").to_string()
+                    } else {
+                        s::day_and_time(end)
+                    },
                     &took,
                 ))
             }
@@ -2597,7 +2662,8 @@ impl GigapairApp {
         // A rejection's reason is already the row's outcome.
         let error = t
             .error
-            .clone()
+            .as_deref()
+            .map(shown)
             .filter(|_| t.status != TransferStatus::Rejected);
         col.when_some(error, |c, e| {
             c.child(
@@ -2617,19 +2683,19 @@ impl GigapairApp {
                     .gap_y(px(6.))
                     .child(figure(
                         format!("d-avg-{id}"),
-                        s::SPEED_AVERAGE,
+                        s::speed_average(),
                         format!("{}/s", format_bytes(st.avg_bps)),
                         &p,
                     ))
                     .child(figure(
                         format!("d-peak-{id}"),
-                        s::SPEED_PEAK,
+                        s::speed_peak(),
                         format!("{}/s", format_bytes(st.peak_bps)),
                         &p,
                     ))
                     .child(figure(
                         format!("d-time-{id}"),
-                        s::TIME_MOVING,
+                        s::time_moving(),
                         s::short_time(st.active_ms),
                         &p,
                     )),
@@ -2638,8 +2704,8 @@ impl GigapairApp {
         .child(
             v_flex()
                 .gap(px(2.))
-                .child(heading(s::ON_THIS_DEVICE.to_owned()))
-                .when(!has_location, |c| c.child(text(s::NOT_ON_DEVICE)))
+                .child(heading(s::on_this_device().to_owned()))
+                .when(!has_location, |c| c.child(text(s::not_on_device())))
                 .children(d.locations.iter().enumerate().map(|(i, l)| {
                     div().child(selectable(format!("location-{id}-{i}"), l.clone()))
                 })),
@@ -2657,7 +2723,7 @@ impl GigapairApp {
                 .when(has_location, |c| {
                     c.child(
                         Button::new(SharedString::from(format!("details-show-{id}")))
-                            .label(s::SHOW_IN_FOLDER)
+                            .label(s::show_in_folder())
                             .small()
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.show_in_folder(&show, window, cx)
@@ -2666,7 +2732,7 @@ impl GigapairApp {
                 })
                 .child(
                     Button::new(SharedString::from(format!("details-remove-{id}")))
-                        .label(s::REMOVE_FROM_HISTORY)
+                        .label(s::remove_from_history())
                         .small()
                         .custom(danger_ghost(&p, cx))
                         .on_click(cx.listener(move |app, _, window, cx| {
@@ -2681,9 +2747,9 @@ impl GigapairApp {
         let armed = self.clear_armed;
         let clear = Button::new("clear-history")
             .label(if armed {
-                s::CLEAR_HISTORY_CONFIRM
+                s::clear_history_confirm()
             } else {
-                s::CLEAR_HISTORY
+                s::clear_history()
             })
             .when(armed, |b| b.custom(danger_ghost(&p, cx)))
             .when(!armed, |b| b.ghost())
@@ -2698,16 +2764,16 @@ impl GigapairApp {
                 app.call(Request::ClearHistory, window, cx, |app, _, window, cx| {
                     app.history.clear();
                     app.expanded.clear();
-                    window.push_notification(Notification::success(s::HISTORY_CLEARED), cx);
+                    window.push_notification(Notification::success(s::history_cleared()), cx);
                     cx.notify();
                 })
             }));
         let meta = div()
             .text_size(px(12.))
             .text_color(p.ink_2)
-            .child(text(s::HISTORY_META));
+            .child(text(s::history_meta()));
         let mut col = v_flex().gap(px(10.)).child(page_head(
-            s::HISTORY,
+            s::history(),
             Some(meta.into_any_element()),
             Some(clear.into_any_element()),
             &p,
@@ -2718,16 +2784,20 @@ impl GigapairApp {
                     div()
                         .text_size(px(12.))
                         .text_color(p.ink_3)
-                        .child(text(s::NO_HISTORY)),
+                        .child(text(s::no_history())),
                 )
                 .into_any_element();
         }
 
         let dir = self.history_dir;
         let directions = [
-            ("dir-all", s::FILTER_ALL, None),
-            ("dir-sent", s::FILTER_SENT, Some(Direction::Send)),
-            ("dir-received", s::FILTER_RECEIVED, Some(Direction::Receive)),
+            ("dir-all", s::filter_all(), None),
+            ("dir-sent", s::filter_sent(), Some(Direction::Send)),
+            (
+                "dir-received",
+                s::filter_received(),
+                Some(Direction::Receive),
+            ),
         ]
         .map(|(id, label, value)| {
             segment(id, label, dir == value, &p, cx).on_click(cx.listener(move |app, _, _, cx| {
@@ -2740,17 +2810,17 @@ impl GigapairApp {
                 .flex_wrap()
                 .gap_x(px(14.))
                 .gap_y(px(6.))
-                .child(
-                    div().w(px(260.)).child(
-                        Input::new(&self.history_search)
-                            .cleanable(true)
-                            .prefix(glyph(style::icon::SEARCH, 13., p.ink_3)),
-                    ),
-                )
+                .child(div().w(px(260.)).child(
+                    field(&self.history_search).cleanable(true).prefix(glyph(
+                        style::icon::SEARCH,
+                        13.,
+                        p.ink_3,
+                    )),
+                ))
                 .child(segmented(&p).children(directions))
                 .child(
                     Checkbox::new("only-problems")
-                        .label(s::FILTER_PROBLEMS)
+                        .label(s::filter_problems())
                         .checked(self.history_problems)
                         .on_change(cx.listener(|app, on: &bool, _, cx| {
                             app.history_problems = *on;
@@ -2767,10 +2837,10 @@ impl GigapairApp {
                     .mt(px(6.))
                     .text_size(px(12.))
                     .text_color(p.ink_3)
-                    .child(text(s::NO_MATCHES))
+                    .child(text(s::no_matches()))
                     .child(
                         Button::new("clear-filters")
-                            .label(s::CLEAR_FILTERS)
+                            .label(s::clear_filters())
                             .small()
                             .on_click(
                                 cx.listener(|app, _, window, cx| app.clear_filters(window, cx)),
@@ -2809,7 +2879,7 @@ impl GigapairApp {
             col = col.child(
                 h_flex().child(
                     Button::new("history-more")
-                        .label(s::SHOW_MORE)
+                        .label(s::show_more())
                         .ghost()
                         .on_click(cx.listener(|app, _, window, cx| {
                             app.history_limit += HISTORY_PAGE;
@@ -2825,11 +2895,11 @@ impl GigapairApp {
     fn reset_button(&mut self, cx: &mut Context<Self>) -> Button {
         let p = Palette::get(cx);
         let label = if self.resetting {
-            s::RESETTING
+            s::resetting()
         } else if self.reset_armed {
-            s::RESET_CONFIRM
+            s::reset_confirm()
         } else {
-            s::RESET
+            s::reset()
         };
         Button::new("reset-device")
             .label(label)
@@ -2863,10 +2933,10 @@ impl GigapairApp {
         let p = Palette::get(cx);
         let tab = self.settings_tab;
         let tabs = [
-            ("tab-general", s::TAB_GENERAL, SettingsTab::General),
-            ("tab-network", s::TAB_NETWORK, SettingsTab::Network),
-            ("tab-advanced", s::TAB_ADVANCED, SettingsTab::Advanced),
-            ("tab-about", s::TAB_ABOUT, SettingsTab::About),
+            ("tab-general", s::tab_general(), SettingsTab::General),
+            ("tab-network", s::tab_network(), SettingsTab::Network),
+            ("tab-advanced", s::tab_advanced(), SettingsTab::Advanced),
+            ("tab-about", s::tab_about(), SettingsTab::About),
         ]
         .map(|(id, label, value)| {
             segment(id, label, tab == value, &p, cx).on_click(cx.listener(move |app, _, _, cx| {
@@ -2879,7 +2949,7 @@ impl GigapairApp {
         v_flex()
             .gap(px(14.))
             .max_w(px(720.))
-            .child(page_title(s::SETTINGS, &p))
+            .child(page_title(s::settings(), &p))
             .child(h_flex().child(segmented(&p).children(tabs)))
             .when(restart, |d| d.child(self.render_restart(&p, cx)))
             .child(match tab {
@@ -2906,17 +2976,17 @@ impl GigapairApp {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(text(s::RESTART_TITLE)),
+                            .child(text(s::restart_title())),
                     )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.ink_2)
-                            .child(text(s::RESTART_TEXT)),
+                            .child(text(s::restart_text())),
                     ),
                 [div().child(
                     Button::new("restart-service")
-                        .label(s::RESTART_NOW)
+                        .label(s::restart_now())
                         .primary()
                         .loading(self.restarting)
                         .disabled(self.restarting)
@@ -2944,9 +3014,9 @@ impl GigapairApp {
         let current = self.config_str("theme");
         let themes = segmented(p).children(
             [
-                ("theme-system", s::THEME_SYSTEM, "system"),
-                ("theme-light", s::THEME_LIGHT, "light"),
-                ("theme-dark", s::THEME_DARK, "dark"),
+                ("theme-system", s::theme_system(), "system"),
+                ("theme-light", s::theme_light(), "light"),
+                ("theme-dark", s::theme_dark(), "dark"),
             ]
             .map(|(id, label, value)| {
                 let selected = current == value || (value == "system" && current.is_empty());
@@ -2955,40 +3025,58 @@ impl GigapairApp {
                 ))
             }),
         );
+        let current = self.config_str("language");
+        let languages = segmented(p).children(
+            [
+                ("lang-system", s::theme_system(), "system"),
+                // Each in its own language, to find it from any other.
+                ("lang-en", "English", "en"),
+                ("lang-es", "Español", "es"),
+            ]
+            .map(|(id, label, value)| {
+                let selected = current == value || (value == "system" && current.is_empty());
+                segment(id, label, selected, p, cx).on_click(cx.listener(
+                    move |app, _, window, cx| {
+                        app.set_config("language", value.to_owned(), window, cx)
+                    },
+                ))
+            }),
+        );
         let you = [
             setting(
-                s::SETTINGS_DOWNLOADS,
+                s::settings_downloads(),
                 download,
-                Button::new("change-download").label(s::CHANGE).on_click(
+                Button::new("change-download").label(s::change()).on_click(
                     cx.listener(|app, _, window, cx| app.choose_download_dir(window, cx)),
                 ),
             ),
             setting(
-                s::SETTINGS_DEVICE,
-                s::SETTINGS_DEVICE_TEXT,
-                div().w(px(220.)).child(Input::new(&self.device_input)),
+                s::settings_device(),
+                s::settings_device_text(),
+                div().w(px(220.)).child(field(&self.device_input)),
             ),
-            setting(s::SETTINGS_APPEARANCE, "", themes),
+            setting(s::settings_appearance(), "", themes),
+            setting(s::language_title(), s::language_text(), languages),
         ];
         let mut behaviour = vec![
             setting(
-                s::SETTINGS_KEEP_AWAKE,
-                s::SETTINGS_KEEP_AWAKE_TEXT,
+                s::settings_keep_awake(),
+                s::settings_keep_awake_text(),
                 self.config_switch("keep_awake", cx),
             ),
             setting(
-                s::SETTINGS_NOTIFICATIONS,
-                s::SETTINGS_NOTIFICATIONS_TEXT,
+                s::settings_notifications(),
+                s::settings_notifications_text(),
                 self.config_switch("notifications", cx),
             ),
             setting(
-                s::SETTINGS_SOUNDS,
-                s::SETTINGS_SOUNDS_TEXT,
+                s::settings_sounds(),
+                s::settings_sounds_text(),
                 self.config_switch("sounds", cx),
             ),
             setting(
-                s::SETTINGS_START_LOGIN,
-                s::SETTINGS_START_LOGIN_TEXT,
+                s::settings_start_login(),
+                s::settings_start_login_text(),
                 Switch::new("sw-login")
                     .checked(self.start_at_login.unwrap_or(false))
                     .disabled(self.start_at_login.is_none())
@@ -2999,8 +3087,8 @@ impl GigapairApp {
         ];
         if cx.global::<shell::Shell>().has_tray() {
             behaviour.push(setting(
-                s::SETTINGS_CLOSE_TO_TRAY,
-                s::SETTINGS_CLOSE_TO_TRAY_TEXT,
+                s::settings_close_to_tray(),
+                s::settings_close_to_tray_text(),
                 self.config_switch("close_to_tray", cx),
             ));
         }
@@ -3013,32 +3101,32 @@ impl GigapairApp {
     fn settings_network(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let items = [
             setting(
-                s::SETTINGS_LIMIT,
-                s::SETTINGS_LIMIT_TEXT,
+                s::settings_limit(),
+                s::settings_limit_text(),
                 h_flex()
                     .gap(px(8.))
-                    .child(div().w(px(100.)).child(Input::new(&self.limit_input)))
+                    .child(div().w(px(100.)).child(field(&self.limit_input)))
                     .child(text("MB/s")),
             ),
             setting(
-                s::SETTINGS_DIRECT_ONLY,
-                s::SETTINGS_DIRECT_ONLY_NOTE,
+                s::settings_direct_only(),
+                s::settings_direct_only_note(),
                 self.config_switch("direct_only", cx),
             ),
             setting(
-                s::SETTINGS_ASK_RELAY,
-                s::SETTINGS_ASK_RELAY_TEXT,
+                s::settings_ask_relay(),
+                s::settings_ask_relay_text(),
                 self.config_switch("ask_before_relay", cx),
             ),
             setting(
-                s::SETTINGS_DISCOVERY,
-                s::SETTINGS_DISCOVERY_TEXT,
+                s::settings_discovery(),
+                s::settings_discovery_text(),
                 self.config_switch("discovery", cx),
             ),
             setting(
-                s::SETTINGS_RELAY,
-                s::SETTINGS_RELAY_TEXT,
-                div().w(px(260.)).child(Input::new(&self.relay_input)),
+                s::settings_relay(),
+                s::settings_relay_text(),
+                div().w(px(260.)).child(field(&self.relay_input)),
             ),
         ];
         v_flex()
@@ -3053,7 +3141,7 @@ impl GigapairApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink_2)
                     .child(if self.relay_info_open { "▾" } else { "▸" })
-                    .child(s::RELAY_INFO_TITLE)
+                    .child(s::relay_info_title())
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.relay_info_open = !app.relay_info_open;
                         cx.notify();
@@ -3070,7 +3158,7 @@ impl GigapairApp {
                         .border_color(p.line)
                         .text_size(px(12.))
                         .text_color(p.ink_2)
-                        .children(s::RELAY_INFO.iter().map(|para| div().child(text(*para)))),
+                        .children(s::relay_info().map(|para| div().child(text(para)))),
                 )
             })
     }
@@ -3078,18 +3166,18 @@ impl GigapairApp {
     fn settings_advanced(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let items = [
             setting(
-                s::SETTINGS_CONGESTION_LOCAL,
-                s::SETTINGS_CONGESTION_LOCAL_TEXT,
+                s::settings_congestion_local(),
+                s::settings_congestion_local_text(),
                 self.congestion_choice("cc-local", "congestion_local", cx),
             ),
             setting(
-                s::SETTINGS_CONGESTION_INTERNET,
-                s::SETTINGS_CONGESTION_INTERNET_TEXT,
+                s::settings_congestion_internet(),
+                s::settings_congestion_internet_text(),
                 self.congestion_choice("cc-internet", "congestion_internet", cx),
             ),
             setting(
-                s::SETTINGS_VERIFY_ON_DISK,
-                s::SETTINGS_VERIFY_ON_DISK_NOTE,
+                s::settings_verify_on_disk(),
+                s::settings_verify_on_disk_note(),
                 self.config_switch("verify_on_disk", cx),
             ),
         ];
@@ -3097,7 +3185,7 @@ impl GigapairApp {
             div()
                 .text_size(px(12.))
                 .text_color(p.ink_2)
-                .child(text(s::SETTINGS_CONGESTION_NOTE)),
+                .child(text(s::settings_congestion_note())),
         )
     }
 
@@ -3114,14 +3202,14 @@ impl GigapairApp {
             logs.as_ref()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
-            s::LOGS_NOTE
+            s::logs_note()
         );
         let items = [
             setting(
-                s::SETTINGS_LOGS,
+                s::settings_logs(),
                 logs_text,
                 Button::new("open-logs")
-                    .label(s::OPEN)
+                    .label(s::open())
                     .disabled(logs.is_none())
                     .on_click(move |_, _, cx| {
                         if let Some(p) = &logs {
@@ -3131,13 +3219,13 @@ impl GigapairApp {
                     }),
             ),
             setting(
-                s::SETTINGS_NODE,
+                s::settings_node(),
                 node,
                 Button::new("copy-node")
-                    .label(s::COPY)
+                    .label(s::copy())
                     .on_click(move |_, window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                        window.push_notification(Notification::success(s::ID_COPIED), cx);
+                        window.push_notification(Notification::success(s::id_copied()), cx);
                     }),
             ),
         ];
@@ -3151,7 +3239,7 @@ impl GigapairApp {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(text(s::SETTINGS_SHORTCUTS)),
+                    .child(text(s::settings_shortcuts())),
             )
             .children(
                 s::shortcuts()
@@ -3187,15 +3275,15 @@ impl GigapairApp {
                         div()
                             .text_size(px(12.))
                             .text_color(p.ink_2)
-                            .child(text(s::UPDATES_NOTE)),
+                            .child(text(s::updates_note())),
                     ),
             )
             .child(setting_group(items, p))
             .child(shortcuts)
             .child(setting_group(
                 [setting(
-                    s::SETTINGS_RESET,
-                    s::RESET_NOTE,
+                    s::settings_reset(),
+                    s::reset_note(),
                     self.reset_button(cx),
                 )],
                 p,
@@ -3212,7 +3300,7 @@ impl GigapairApp {
                 None => div()
                     .text_size(px(12.))
                     .text_color(p.ink_2)
-                    .child(text(s::UP_TO_DATE))
+                    .child(text(s::up_to_date()))
                     .into_any_element(),
                 Some(r) => {
                     let url = r.url.clone();
@@ -3228,7 +3316,7 @@ impl GigapairApp {
                         )
                         .child(
                             Button::new("open-release")
-                                .label(s::OPEN_RELEASE)
+                                .label(s::open_release())
                                 .primary()
                                 .on_click(move |_, _, cx| {
                                     tracing::info!("opening the release page");
@@ -3242,7 +3330,7 @@ impl GigapairApp {
                 div()
                     .text_size(px(12.))
                     .text_color(p.danger)
-                    .child(text(msg.clone()))
+                    .child(text(lang::message(msg).into_owned()))
                     .into_any_element(),
             ),
         };
@@ -3260,7 +3348,7 @@ impl GigapairApp {
                     )
                     .child(
                         Button::new("check-updates")
-                            .label(s::CHECK_UPDATES)
+                            .label(s::check_updates())
                             .loading(checking)
                             .disabled(checking)
                             .on_click(
@@ -3305,8 +3393,8 @@ impl Render for GigapairApp {
                     .text_size(px(12.))
                     .text_color(p.ink_2)
                     .child(text(match &self.last_error {
-                        Some(e) => format!("{} ({e})", s::CONNECTING_SERVICE),
-                        None => s::CONNECTING_SERVICE.to_owned(),
+                        Some(e) => format!("{} ({})", s::connecting_service(), lang::message(e)),
+                        None => s::connecting_service().to_owned(),
                     })),
             );
         }
@@ -3325,16 +3413,16 @@ impl Render for GigapairApp {
                             .gap(px(8.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(glyph(style::icon::LINK_RELAY, 18., p.ink))
-                            .child(text(format!("{} ({relay})", s::RELAY_SLOWER))),
+                            .child(text(format!("{} ({relay})", s::relay_slower()))),
                     )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.ink_2)
-                            .child(text(RELAY_NOTICE)),
+                            .child(text(s::relay_notice())),
                     )
                     .child(
-                        h_flex().child(Button::new("dismiss-relay").label(s::DISMISS).on_click(
+                        h_flex().child(Button::new("dismiss-relay").label(s::dismiss()).on_click(
                             cx.listener(|app, _, window, cx| {
                                 app.relay_banner = None;
                                 app.act(Request::AckRelayNotice, window, cx);
@@ -3384,7 +3472,7 @@ impl Render for GigapairApp {
             // (the click on the item itself clears the selection).
             .context_menu(|menu, window, cx| {
                 let selected = TextSelection::selected_text(window, cx).trim().to_owned();
-                let item = PopupMenuItem::new(s::COPY).disabled(selected.is_empty());
+                let item = PopupMenuItem::new(s::copy()).disabled(selected.is_empty());
                 menu.item(item.on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(selected.clone()));
                 }))
@@ -3501,6 +3589,27 @@ fn nav_row(id: SharedString, selected: bool, p: &Palette) -> Stateful<Div> {
         .hover(move |d| d.bg(surface))
 }
 
+/// A message of the service, as shown to the user.
+fn shown(msg: &str) -> String {
+    lang::message(msg).into_owned()
+}
+
+/// A text field. gpui-component has no Spanish, so in Spanish its right-click
+/// menu is replaced with the same one, translated.
+fn field(state: &Entity<InputState>) -> Input {
+    let input = Input::new(state);
+    if lang::current() == Lang::En {
+        return input;
+    }
+    input.context_menu(|menu, _, _| {
+        menu.menu(s::cut(), Box::new(edit::Cut))
+            .menu(s::copy(), Box::new(edit::Copy))
+            .menu(s::paste(), Box::new(edit::Paste))
+            .separator()
+            .menu(s::select_all(), Box::new(edit::SelectAll))
+    })
+}
+
 fn page_title(title: &str, p: &Palette) -> Div {
     div()
         .min_w_0()
@@ -3584,20 +3693,20 @@ fn relay_help(id: &str, peer: &str, p: &Palette) -> Div {
         .border_color(p.signal)
         .text_size(px(12.))
         .child(route(
-            s::ROUTE_DIRECT,
-            vec![s::YOU.to_owned(), peer.to_owned()],
+            s::route_direct(),
+            vec![s::you().to_owned(), peer.to_owned()],
             style::icon::LINK_DIRECT,
         ))
         .child(route(
-            s::ROUTE_RELAY,
-            vec![s::YOU.to_owned(), s::SERVER.to_owned(), peer.to_owned()],
+            s::route_relay(),
+            vec![s::you().to_owned(), s::server().to_owned(), peer.to_owned()],
             style::icon::LINK_RELAY,
         ))
         .children(
-            s::RELAY_HELP_TEXT
-                .iter()
+            s::relay_help_text()
+                .into_iter()
                 .enumerate()
-                .map(|(i, para)| div().child(selectable(format!("relay-help-{i}-{id}"), *para))),
+                .map(|(i, para)| div().child(selectable(format!("relay-help-{i}-{id}"), para))),
         )
 }
 
@@ -3672,7 +3781,7 @@ fn speed_graph(samples: &[u64], p: &Palette) -> Div {
             h_flex()
                 .text_size(px(12.))
                 .text_color(p.ink_2)
-                .child(text(s::GRAPH_LABEL))
+                .child(text(s::graph_label()))
                 .child(div().flex_1())
                 .child(selectable("graph-top", s::graph_top(top))),
         )
@@ -3895,7 +4004,7 @@ fn page_head(
 /// "Direct" or "Via relay use1-1", with the full relay host on hover.
 fn conn_tag(id: &str, c: &ConnInfo, p: &Palette) -> AnyElement {
     let (icon, label, host) = match c.kind {
-        ConnKind::Direct => (style::icon::LINK_DIRECT, s::DIRECT.to_owned(), None),
+        ConnKind::Direct => (style::icon::LINK_DIRECT, s::direct().to_owned(), None),
         ConnKind::Relay => (
             style::icon::LINK_RELAY,
             s::via_relay(c.relay.as_deref().map(relay_short_name)),
@@ -4075,7 +4184,7 @@ fn reveal(
     } else if let Some(dir) = fallback.and_then(existing) {
         cx.open_with_system(&dir);
     } else {
-        window.push_notification(Notification::warning(s::NOT_FOUND), cx);
+        window.push_notification(Notification::warning(s::not_found()), cx);
     }
 }
 
@@ -4087,13 +4196,13 @@ fn local_time(secs: i64) -> Option<chrono::DateTime<chrono::Local>> {
 fn day_label(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
     use chrono::Datelike;
     if day == today {
-        s::TODAY.to_owned()
+        s::today().to_owned()
     } else if today.pred_opt() == Some(day) {
-        s::YESTERDAY.to_owned()
+        s::yesterday().to_owned()
     } else if day.year() == today.year() {
-        day.format("%-d %B").to_string()
+        s::day(day, false)
     } else {
-        day.format("%-d %B %Y").to_string()
+        s::day(day, true)
     }
 }
 
@@ -4146,8 +4255,8 @@ mod tests {
     #[test]
     fn day_labels() {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 12).unwrap();
-        assert_eq!(day_label(today, today), s::TODAY);
-        assert_eq!(day_label(today.pred_opt().unwrap(), today), s::YESTERDAY);
+        assert_eq!(day_label(today, today), s::today());
+        assert_eq!(day_label(today.pred_opt().unwrap(), today), s::yesterday());
         let earlier = chrono::NaiveDate::from_ymd_opt(2026, 11, 10).unwrap();
         assert_eq!(day_label(earlier, today), "10 November");
         let last_year = chrono::NaiveDate::from_ymd_opt(2025, 3, 4).unwrap();

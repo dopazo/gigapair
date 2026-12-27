@@ -92,7 +92,7 @@ Run `cargo fmt` and `cargo clippy` before considering a change done.
 
 ## Conventions
 
-- **Language.** Code, comments, UI strings, CLI output, errors, README and docs are in **English**. Keep user-facing strings centralized so they can be translated later. The spec is in Spanish; translate its UI text, don't copy it.
+- **Language.** Code, comments, UI strings, CLI output, errors, README and docs are in **English**. Exception: the desktop app and the notifications are also in Spanish (setting `language`, default: the system's). Every new or changed UI string needs both languages, side by side in `strings.rs`; a new or reworded error, note or notice of the service that the app can show also goes in the `ES` table of `gigapair_core::lang` (messages are sent and stored in English, and translated when shown). Neutral Spanish, "tú". Keep user-facing strings centralized. The spec is in Spanish; translate its UI text, don't copy it.
 - **Errors:** `thiserror` for library errors in `gigapair-core`, `anyhow` at binary edges. Error messages tell the user what to do next.
 - **Logging:** `tracing`. No secrets, no full file contents. Both `gigapaird` and `gigapair-app` log to daily files via `gigapair_core::logging::init`; log state changes and errors that a bug report would need, not every progress tick.
 - No `unwrap()`/`expect()` in non-test code paths that can fail at runtime.
@@ -106,8 +106,8 @@ Dont try to search for >200 gb files unless asked, you will test it when the tim
 
 ## Code map
 
-- `gigapair-core`: `paths` (sanitizing, collisions, no-clobber rename, free space), `manifest` (scan + BLAKE3 hashing, 4 MiB blocks), `pairing` (codes, fingerprint), `wire` (peer protocol), `api` + `ipc` (client↔service), `db` (SQLite), `config`, `keys`, `dirs` (`GIGAPAIR_HOME`), `logging` (daily log files + panic hook, shared by the service and the app; level via `GIGAPAIR_LOG`), `service` (user-level autostart), `reset` (deleting this device's data: `gigapair reset` and Settings → Delete this device's data), `update` (check GitHub for a newer release, on request only; the service makes the request), `engine/` (`net`, `pace` (congestion control per network), `meter` (current, average and peak speed), `pair`, `send`, `recv`, `api`).
-- `gigapaird`: IPC server, keep-awake thread (`awake.rs`), notifications (`notify.rs`), instance lock.
+- `gigapair-core`: `paths` (sanitizing, collisions, no-clobber rename, free space), `manifest` (scan + BLAKE3 hashing, 4 MiB blocks), `pairing` (codes, fingerprint), `wire` (peer protocol), `api` + `ipc` (client↔service), `db` (SQLite), `config`, `keys`, `dirs` (`GIGAPAIR_HOME`), `lang` (language of the app and the notifications, Spanish of the service's messages), `logging` (daily log files + panic hook, shared by the service and the app; level via `GIGAPAIR_LOG`), `service` (user-level autostart), `reset` (deleting this device's data: `gigapair reset` and Settings → Delete this device's data), `update` (check GitHub for a newer release, on request only; the service makes the request), `engine/` (`net`, `pace` (congestion control per network), `meter` (current, average and peak speed), `pair`, `send`, `recv`, `api`).
+- `gigapaird`: IPC server, keep-awake thread (`awake.rs`), notifications (`notify.rs`, text in `strings.rs`), instance lock.
 - `gigapair-cli`: `lib.rs` (commands), `output.rs`, `strings.rs` (all user text).
 - `gigapair-app`: `shell.rs` (owns the service connection, tray and window lifecycle; quit mode is explicit), `backend.rs` (IPC on a Tokio thread), `app.rs` (the window), `tray/` (per-OS tray + `summarize`), `single.rs` (one app per user: a second launch shows the window), `sounds.rs` (the sounds, generated in code; only the app plays them), `icon.rs` (tray icon: the G mark, drawn in code), `style.rs` (Archivo font, light/dark themes from `assets/theme.json`, glyphs, extra colours), `qr.rs`, `strings.rs`. The visual design is `docs/design/gigapair-visual.html`.
 - `gigapair`: `src/bin/*.rs` (one wrapper per executable; `windows_subsystem` lives here), `wix/main.wxs` (MSI, hand-edited Start menu shortcut).
@@ -121,4 +121,4 @@ Dont try to search for >200 gb files unless asked, you will test it when the tim
 4. Relay: the first-use notice is emitted once per install; the app shows it as a banner, the CLI prints it during `send`.
 5. No LAN discovery (iroh 1.4 has no mDNS); contacts rely on n0 DNS (relay URL only) plus stored addresses and a stable UDP port.
 6. Ticket sends to non-contacts (RF-16) not implemented.
-7. UI strings live in `strings.rs` per client; no i18n framework yet.
+7. UI strings live in `strings.rs` per client, with English and Spanish in code (no i18n framework). gpui-component has no Spanish; the app replaces the one text of it that shows (the fields' right-click menu).

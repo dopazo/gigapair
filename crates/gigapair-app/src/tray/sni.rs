@@ -122,7 +122,7 @@ impl ksni::Tray for Item {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: s::TRAY_OPEN.into(),
+                label: s::tray_open().into(),
                 activate: Box::new(|item: &mut Self| {
                     let _ = item.actions.send(TrayAction::Open);
                 }),
@@ -130,7 +130,7 @@ impl ksni::Tray for Item {
             }
             .into(),
             StandardItem {
-                label: s::TRAY_QUIT.into(),
+                label: s::tray_quit().into(),
                 activate: Box::new(|item: &mut Self| {
                     let _ = item.actions.send(TrayAction::Quit);
                 }),

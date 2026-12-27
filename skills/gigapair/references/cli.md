@@ -146,6 +146,7 @@ Pick the polling interval from the ETA; a large transfer needs no checks every f
 | `sounds` | on/off | on | Desktop app only (open or in the tray): finished or failed transfers and requests |
 | `close_to_tray` | on/off | on | Desktop app only |
 | `theme` | `system`, `light`, `dark` | `system` | Desktop app only |
+| `language` | `system`, `en`, `es` | `system` | Language of the desktop app and the notifications; `system` follows the operating system. The CLI and the logs are always in English |
 | `direct_only` | on/off | off | File data never goes through a relay; such transfers wait or fail instead |
 | `ask_before_relay` | on/off | on | When sending finds no direct connection, wait for `gigapair relay allow <id>` instead of going through the relay. Turn it off on machines that send unattended |
 | `relay_url` | full URL, e.g. `https://relay.example.com` | public relays | Restart the service to apply |

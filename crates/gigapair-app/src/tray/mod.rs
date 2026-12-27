@@ -56,7 +56,7 @@ impl TrayView {
 pub fn summarize(connected: bool, transfers: &[TransferInfo]) -> TrayView {
     if !connected {
         return TrayView {
-            status: s::TRAY_DISCONNECTED.into(),
+            status: s::tray_disconnected().into(),
             busy: false,
         };
     }
@@ -94,7 +94,7 @@ pub fn summarize(connected: bool, transfers: &[TransferInfo]) -> TrayView {
         if speed > 0 {
             parts.push(format!("{}/s", format_bytes(speed)));
         } else if !busy {
-            parts.push(s::TRAY_PAUSED.into());
+            parts.push(s::tray_paused().into());
         }
     }
     if requests > 0 {
@@ -102,7 +102,7 @@ pub fn summarize(connected: bool, transfers: &[TransferInfo]) -> TrayView {
     }
     TrayView {
         status: if parts.is_empty() {
-            s::TRAY_IDLE.into()
+            s::tray_idle().into()
         } else {
             parts.join(" · ")
         },
@@ -141,9 +141,9 @@ mod tests {
 
     #[test]
     fn idle_and_disconnected() {
-        assert_eq!(summarize(true, &[]).status, s::TRAY_IDLE);
+        assert_eq!(summarize(true, &[]).status, s::tray_idle());
         assert!(!summarize(true, &[]).busy);
-        assert_eq!(summarize(false, &[]).status, s::TRAY_DISCONNECTED);
+        assert_eq!(summarize(false, &[]).status, s::tray_disconnected());
     }
 
     #[test]
@@ -172,7 +172,7 @@ mod tests {
         assert!(!v.busy);
         assert_eq!(
             v.status,
-            format!("{} · {}", s::tray_transfers(1, 50), s::TRAY_PAUSED)
+            format!("{} · {}", s::tray_transfers(1, 50), s::tray_paused())
         );
     }
 }
