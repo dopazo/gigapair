@@ -115,7 +115,7 @@ pub fn relay_info() -> [&'static str; 3] {
         [
             "Un servidor que retransmite tus datos cuando dos dispositivos no pueden conectarse directamente. Por defecto, uno público operado por n0.",
             "No puede abrir tus archivos, que van cifrados de extremo a extremo. Sí ve ambas direcciones IP, cuándo envías y cuánto.",
-            "Para archivos confidenciales, activa «Solo conexiones directas» o usa tu propio relay.",
+            "Para archivos confidenciales, activa \"Solo conexiones directas\" o usa tu propio relay.",
         ],
     )
 }
@@ -168,6 +168,7 @@ texts! {
     pair_have_text: "The other device already gave me one", "El otro dispositivo ya me dio uno";
     pair_both: "Gigapair must be installed and open on both devices.", "Gigapair debe estar instalado y abierto en ambos dispositivos.";
     step_copy: "Copy this code", "Copia este código";
+    or_scan_qr: "or scan this QR", "o escanea este QR";
     step_paste: "Paste it on the other device", "Pégalo en el otro dispositivo";
     step_paste_text: "Send it by chat or email, or as a photo of the QR. There, open Gigapair, choose Add contact and then I have a code.", "Envíalo por chat o correo, o como foto del QR. Allí, abre Gigapair, elige Agregar contacto y luego Tengo un código.";
     step_words: "Check that both show the same four words", "Comprueba que ambos muestren las mismas cuatro palabras";
@@ -248,8 +249,8 @@ pub fn update_available(version: &str, prerelease: bool) -> String {
 }
 
 texts! {
-    settings_logs: "Logs folder", "Carpeta de registros";
-    logs_note: "Logs of the service and the app, one file per day, the last 7 days. They stay on this computer and contain no keys or pairing codes; attach them when reporting a problem.", "Registros (logs) del servicio y de la app, un archivo por día, de los últimos 7 días. No salen de este equipo ni contienen claves o códigos de vinculación; adjúntalos al informar de un problema.";
+    settings_logs: "Logs folder", "Carpeta de registros (logs)";
+    logs_note: "Logs of the service and the app, one file per day, the last 7 days. They stay on this computer and contain no keys or pairing codes; attach them when reporting a problem.", "Registros del servicio y de la app, un archivo por día, de los últimos 7 días. No salen de este equipo ni contienen claves o códigos de vinculación; adjúntalos al informar de un problema.";
     settings_reset: "Delete this device's data", "Eliminar los datos de este dispositivo";
     reset_note: "Deletes your contacts, this device's identity, the transfer history, the settings and the logs, and Gigapair stops starting at login. Transfers in progress are cancelled. Your contacts aren't told anything: to them this device just appears offline. Received files are kept. Use it to start over, or before uninstalling to leave nothing behind; to use Gigapair again, every contact must pair again. The app closes when it's done.", "Elimina tus contactos, la identidad de este dispositivo, el historial, la configuración y los registros, y Gigapair deja de iniciarse con el equipo. Se cancelan las transferencias en curso. Tus contactos no reciben ningún aviso: solo verán este dispositivo como desconectado. Los archivos recibidos se conservan. Sirve para empezar de cero, o para no dejar nada antes de desinstalar; para volver a usar Gigapair, habrá que vincular de nuevo cada contacto. Al terminar, la app se cierra.";
     reset: "Delete data…", "Eliminar datos…";
@@ -339,7 +340,7 @@ texts! {
     rejected_by_you: "Rejected by you", "Rechazada por ti";
     settings_appearance: "Appearance", "Apariencia";
     language_title: "Language (Idioma)", "Idioma (Language)";
-    language_text: "For the app and its notifications. System uses your computer's language.", "De la app y sus notificaciones. «Sistema» usa el idioma de tu equipo.";
+    language_text: "For the app and its notifications. System uses your computer's language.", "De la app y sus notificaciones. \"Sistema\" usa el idioma de tu equipo.";
     amount_sent: "Sent", "Enviado";
     amount_received: "Received", "Recibido";
     connection_lost: "the service connection was lost", "se perdió la conexión con el servicio";
@@ -639,7 +640,7 @@ fn same_network_hint(name: &str) -> String {
 pub fn relay_notice() -> &'static str {
     pick(
         api::RELAY_NOTICE,
-        "Un relay no puede abrir tus archivos, que van cifrados de extremo a extremo. Sí ve ambas direcciones IP, cuándo envías y cuánto. Para evitar los relays, activa «Solo conexiones directas» en la configuración.",
+        "Un relay no puede abrir tus archivos, que van cifrados de extremo a extremo. Sí ve ambas direcciones IP, cuándo envías y cuánto. Para evitar los relays, activa \"Solo conexiones directas\" en la configuración.",
     )
 }
 

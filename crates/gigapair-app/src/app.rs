@@ -2390,7 +2390,20 @@ impl GigapairApp {
                                     ),
                             ),
                     )
-                    .children(qr::qr(&code))
+                    .children(qr::qr(&code).map(|qr| {
+                        // The other way to do this step, not one more thing
+                        // to do.
+                        v_flex()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(text(s::or_scan_qr())),
+                            )
+                            .child(qr)
+                    }))
                     .into_any_element()
             }
         };

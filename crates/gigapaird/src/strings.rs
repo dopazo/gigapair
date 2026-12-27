@@ -24,7 +24,7 @@ pub fn pairing(name: &str, words: &str) -> String {
 pub fn relay_notice() -> &'static str {
     pick(
         RELAY_NOTICE,
-        "Un relay no puede abrir tus archivos, que van cifrados de extremo a extremo. Sí ve ambas direcciones IP, cuándo envías y cuánto. Para evitar los relays, activa «Solo conexiones directas» en la configuración.",
+        "Un relay no puede abrir tus archivos, que van cifrados de extremo a extremo. Sí ve ambas direcciones IP, cuándo envías y cuánto. Para evitar los relays, activa \"Solo conexiones directas\" en la configuración.",
     )
 }
 

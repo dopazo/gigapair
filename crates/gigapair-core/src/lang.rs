@@ -244,7 +244,7 @@ const ES: &[(&str, &str)] = &[
     ("Connection to {} lost", "Se perdió la conexión con {0}"),
     (
         "No direct connection to {} (direct only is on)",
-        "Sin conexión directa con {0} (está activado «Solo conexiones directas»)",
+        "Sin conexión directa con {0} (está activado \"Solo conexiones directas\")",
     ),
     (
         "the sending device only allows direct connections and none could be made",
@@ -379,7 +379,7 @@ const ES: &[(&str, &str)] = &[
     // Pairing and contacts.
     (
         "this is not a Gigapair pairing code; copy the whole code (it starts with \"{}-\")",
-        "este no es un código de vinculación de Gigapair; copia el código completo (empieza con «{0}-»)",
+        "este no es un código de vinculación de Gigapair; copia el código completo (empieza con \"{0}-\")",
     ),
     (
         "this pairing code was made by a newer version of Gigapair; update Gigapair on this device",
