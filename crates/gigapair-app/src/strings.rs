@@ -339,7 +339,7 @@ texts! {
     completed: "Completed", "Completada";
     rejected_by_you: "Rejected by you", "Rechazada por ti";
     settings_appearance: "Appearance", "Apariencia";
-    language_title: "Language (Idioma)", "Idioma (Language)";
+    language_title: "Language", "Idioma";
     language_text: "For the app and its notifications. System uses your computer's language.", "De la app y sus notificaciones. \"Sistema\" usa el idioma de tu equipo.";
     amount_sent: "Sent", "Enviado";
     amount_received: "Received", "Recibido";
