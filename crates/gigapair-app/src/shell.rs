@@ -10,7 +10,8 @@ use gigapair_core::api::{Event, Request, Response};
 use gigapair_core::dirs::AppDirs;
 use gigapair_core::lang::{self, Language};
 use gigapair_core::types::TransferInfo;
-use gpui_kit::component::Theme;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Theme, WindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Global, QuitMode, TitlebarOptions, WeakEntity,
     WindowBounds, WindowOptions, px, size,
@@ -174,6 +175,23 @@ pub fn show_window(cx: &mut App) {
             }
         }
     }
+}
+
+/// Says whether the update to `version` that closed the app was installed.
+pub fn report_update(version: &str, cx: &mut App) {
+    let installed = version == gigapair_core::update::CURRENT;
+    tracing::info!(version, installed, "back from an update");
+    let Some((handle, _)) = cx.global::<Shell>().window.clone() else {
+        return;
+    };
+    let _ = handle.update(cx, |_, window, cx| {
+        let note = if installed {
+            Notification::success(s::updated(version))
+        } else {
+            Notification::error(s::not_updated(version))
+        };
+        window.push_notification(note, cx);
+    });
 }
 
 /// The window changed the `close_to_tray` setting.

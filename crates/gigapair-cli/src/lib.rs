@@ -121,8 +121,13 @@ enum Command {
     /// Show where the log files are (service and desktop app).
     Logs,
     /// Ask GitHub whether a newer version of Gigapair exists. Only shows
-    /// it; nothing is downloaded or installed.
-    CheckUpdate,
+    /// it, unless `--install` is given.
+    CheckUpdate {
+        /// Download it and install it (Windows, installed with the MSI).
+        /// Windows asks for administrator rights.
+        #[arg(long)]
+        install: bool,
+    },
     /// Delete everything Gigapair keeps on this device: contacts, this
     /// device's identity, history, settings and logs. Received files stay.
     Reset {
@@ -336,11 +341,29 @@ async fn run(cli: Cli) -> Result<()> {
             other => Err(unexpected(other)),
         },
         Command::Config { action } => config(&mut client, action).await,
-        Command::CheckUpdate => {
+        Command::CheckUpdate { install } => {
             eprintln!("{}", s::CHECKING_UPDATES);
             match client.call(Request::CheckUpdate).await? {
                 Response::Update(info) => {
                     match info.newer {
+                        Some(r) if install => {
+                            if !r.installable {
+                                bail!(s::not_installable(&r.version, &r.url));
+                            }
+                            eprintln!("{}", s::downloading_update(&r.version));
+                            let ready = match client.call(Request::DownloadUpdate).await? {
+                                Response::UpdateReady(ready) => ready,
+                                other => return Err(unexpected(other)),
+                            };
+                            // The installer stops the service.
+                            let exe = std::env::current_exe()?;
+                            gigapair_core::update::start_installer(
+                                &ready,
+                                &dirs,
+                                (&exe, &["service", "start"]),
+                            )?;
+                            println!("{}", s::installing_update(&ready.version));
+                        }
                         Some(r) => println!(
                             "{}",
                             s::update_available(&info.current, &r.version, r.prerelease, &r.url)

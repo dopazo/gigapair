@@ -2509,6 +2509,7 @@ dependencies = [
  "noq-proto",
  "rand 0.10.3",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
  "semver",

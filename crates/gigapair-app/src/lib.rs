@@ -22,11 +22,19 @@ use gigapair_core::config::Config;
 use gigapair_core::dirs::AppDirs;
 use gpui_kit::App;
 
+/// Followed by a version: the installer of that update just ended, and the
+/// app says whether it worked.
+pub(crate) const UPDATED_TO: &str = "--updated-to";
+
 /// Entry point of the `gigapair-app` executable (a thin wrapper in the
 /// `gigapair` package, so every binary ships in one installer).
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let background = args.iter().any(|a| a == "--background");
+    let updated_to = args
+        .iter()
+        .position(|a| a == UPDATED_TO)
+        .and_then(|i| args.get(i + 1).cloned());
     let verbose = cfg!(debug_assertions) || args.iter().any(|a| a == "--verbose");
     let dirs = match AppDirs::from_env() {
         Ok(d) => d,
@@ -69,6 +77,9 @@ pub fn main() {
         style::install(cx);
         app::install_copy_shortcut(cx);
         shell::start(dirs, primary, background, cx);
+        if let Some(version) = updated_to {
+            shell::report_update(&version, cx);
+        }
     });
     tracing::info!("Gigapair app closed");
 }

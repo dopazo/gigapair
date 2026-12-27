@@ -107,7 +107,7 @@ async fn requests_loop(dirs: AppDirs, mut rx: mpsc::UnboundedReceiver<Job>) {
         // Waits on GitHub (up to the check's timeout): on a connection of
         // its own, so accepting or pausing a transfer meanwhile isn't
         // queued behind it.
-        if req == Request::CheckUpdate {
+        if matches!(req, Request::CheckUpdate | Request::DownloadUpdate) {
             let dirs = dirs.clone();
             tokio::spawn(async move {
                 let result = match ipc::connect_or_spawn(&dirs, "app-update").await {

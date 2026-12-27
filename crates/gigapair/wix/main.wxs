@@ -115,6 +115,26 @@
             CloseMessage='no'
             TerminateProcess='0'
             RebootPrompt='no'/>
+        <!-- The above runs after Windows looks for files in use
+             (InstallValidate), too late for the wizard: with the app open it
+             stopped at "Files in Use" and asked the user to close it. So the
+             user's own app and service are closed before; the above is left
+             for other users' and for what is started meanwhile. -->
+        <SetProperty
+            Id='WixQuietExecCmdLine'
+            Value='"[SystemFolder]cmd.exe" /d /c "taskkill /f /im gigapair-app.exe &amp; taskkill /f /im gigapaird.exe"'
+            Before='CloseGigapair'
+            Sequence='execute'/>
+        <CustomAction
+            Id='CloseGigapair'
+            BinaryKey='WixCA'
+            DllEntry='WixQuietExec'
+            Execute='immediate'
+            Impersonate='yes'
+            Return='ignore'/>
+        <InstallExecuteSequence>
+            <Custom Action='CloseGigapair' Before='InstallValidate'/>
+        </InstallExecuteSequence>
 
         <Media Id='1' Cabinet='media1.cab' EmbedCab='yes' DiskPrompt='CD-ROM #1'/>
         <Property Id='DiskPrompt' Value='gigapair Installation'/>

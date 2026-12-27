@@ -474,6 +474,26 @@ const ES: &[(&str, &str)] = &[
         "could not read GitHub's list of releases ({}); try again later or see {}",
         "no se pudo leer la lista de versiones de GitHub ({0}); vuelve a intentarlo más tarde o mira {1}",
     ),
+    (
+        "there is no update that can be installed from here; download it from {}",
+        "no hay una actualización que se pueda instalar desde aquí; descárgala de {0}",
+    ),
+    (
+        "could not download the update ({}); check the internet connection and try again",
+        "no se pudo descargar la actualización ({0}); revisa la conexión a internet y vuelve a intentarlo",
+    ),
+    (
+        "the downloaded update is damaged or isn't the published file, so it was deleted; try again or download it from {}",
+        "la actualización descargada está dañada o no es el archivo publicado, así que se eliminó; vuelve a intentarlo o descárgala de {0}",
+    ),
+    (
+        "could not save the update in {}: {}",
+        "no se pudo guardar la actualización en {0}: {1}",
+    ),
+    (
+        "could not start the installer: {}",
+        "no se pudo iniciar el instalador: {0}",
+    ),
 ];
 
 #[cfg(test)]
@@ -556,6 +576,15 @@ mod tests {
                 url: s(),
             }
             .to_string(),
+            UpdateError::NotInstallable(s()).to_string(),
+            UpdateError::Download(s()).to_string(),
+            UpdateError::Damaged(s()).to_string(),
+            UpdateError::Save {
+                path: "x".into(),
+                source: std::io::ErrorKind::Other.into(),
+            }
+            .to_string(),
+            UpdateError::Start(std::io::ErrorKind::Other.into()).to_string(),
             crate::api::unknown_request("1"),
             crate::config::Config::default()
                 .set("relay_url", "x y")

@@ -195,6 +195,22 @@ pub fn update_available(current: &str, newer: &str, prerelease: bool, url: &str)
     )
 }
 
+pub fn not_installable(version: &str, url: &str) -> String {
+    format!(
+        "Gigapair {version} can't be installed from here: only a Windows copy installed with the MSI updates itself. Download it: {url}"
+    )
+}
+
+pub fn downloading_update(version: &str) -> String {
+    format!("Downloading Gigapair {version}...")
+}
+
+pub fn installing_update(version: &str) -> String {
+    format!(
+        "Installing Gigapair {version}: accept Windows' request for administrator rights. The app and the service close, and the service starts again when it's done."
+    )
+}
+
 pub fn up_to_date(current: &str) -> String {
     format!("Gigapair {current} is the latest version.")
 }

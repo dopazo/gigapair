@@ -43,7 +43,7 @@ These come from the spec and are easy to break by accident:
 - **Only paired contacts** can send. Default is manual accept; auto-accept is a per-contact opt-in. Check free space before accepting (RF-09).
 - **Keep-awake** guard is held only while transfers are active, and released when the last one ends.
 - **Relay transparency.** Every transfer exposes `direct` vs `relay` (with relay name) in the UI, `gigapair status` and history. Honor the "direct only" setting.
-- **No telemetry.** No network traffic except to the contact and the relay, plus GitHub's releases API when the user asks to check for updates (`update`). Logs are local only.
+- **No telemetry.** No network traffic except to the contact and the relay, plus GitHub when the user asks to check for updates or to install one (`update`). Logs are local only.
 - **Secrets.** Node private key in the OS keyring (`keyring` crate); fallback to a `0600` file only in headless/server mode. Never log keys or pairing codes.
 - **Persisted state (RNF-07).** Queue and transfer state live in SQLite and must survive process kill and reboot.
 
@@ -101,7 +101,7 @@ Run `cargo fmt` and `cargo clippy` before considering a change done.
 
 ## Out of scope for v1
 
-Don't build these unless asked: one-to-many/swarm transfers, cloud storage or store-and-forward, two-way folder sync, compression/transcoding, mobile apps, auto-update (only "new release available" notice), code signing.
+Don't build these unless asked: one-to-many/swarm transfers, cloud storage or store-and-forward, two-way folder sync, compression/transcoding, mobile apps, unattended auto-update (the user asks for the check and for the install), code signing.
 Dont try to search for >200 gb files unless asked, you will test it when the time comes.
 
 ## Code map

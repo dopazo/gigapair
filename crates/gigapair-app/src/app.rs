@@ -14,7 +14,7 @@ use gigapair_core::types::{
     ConnInfo, ConnKind, Contact, Direction, PendingPair, TransferDetails, TransferInfo,
     TransferStatus, format_bytes, format_duration, now_secs,
 };
-use gigapair_core::update::UpdateInfo;
+use gigapair_core::update::{self, UpdateInfo, UpdateReady};
 use gpui_kit::base::input as edit;
 use gpui_kit::base::{SelectableText, TextSelection};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
@@ -129,6 +129,7 @@ enum UpdateCheck {
     NotYet,
     Checking,
     Done(UpdateInfo),
+    Downloading(UpdateInfo),
     /// A message ready to show.
     Failed(String),
 }
@@ -313,6 +314,38 @@ impl GigapairApp {
                     }
                 };
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Downloads the update, hands it to Windows' installer and quits: the
+    /// installer opens the app again.
+    fn install_update(&mut self, info: UpdateInfo, window: &mut Window, cx: &mut Context<Self>) {
+        self.update = UpdateCheck::Downloading(info);
+        cx.notify();
+        let rx = self.backend.call(Request::DownloadUpdate);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = rx
+                .await
+                .unwrap_or_else(|_| Err(s::connection_lost().into()));
+            let _ = this.update(cx, |app, cx| {
+                let started = match result {
+                    Ok(Response::UpdateReady(ready)) => run_installer(&ready),
+                    Ok(other) => Err(s::unexpected_reply(&other)),
+                    Err(msg) => Err(msg),
+                };
+                match started {
+                    Ok(()) => {
+                        tracing::info!("quitting to be updated");
+                        cx.quit();
+                    }
+                    Err(msg) => {
+                        tracing::warn!("update failed: {msg}");
+                        app.update = UpdateCheck::Failed(msg);
+                        cx.notify();
+                    }
+                }
             });
         })
         .detach();
@@ -3306,10 +3339,11 @@ impl GigapairApp {
     /// This version, the button, and what the last check found.
     fn render_update_check(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::get(cx);
+        let downloading = matches!(self.update, UpdateCheck::Downloading(_));
         let checking = matches!(self.update, UpdateCheck::Checking);
         let result: Option<AnyElement> = match &self.update {
             UpdateCheck::NotYet | UpdateCheck::Checking => None,
-            UpdateCheck::Done(info) => Some(match &info.newer {
+            UpdateCheck::Done(info) | UpdateCheck::Downloading(info) => Some(match &info.newer {
                 None => div()
                     .text_size(px(12.))
                     .text_color(p.ink_2)
@@ -3317,6 +3351,51 @@ impl GigapairApp {
                     .into_any_element(),
                 Some(r) => {
                     let url = r.url.clone();
+                    let page = Button::new("open-release").on_click(move |_, _, cx| {
+                        tracing::info!("opening the release page");
+                        cx.open_url(&url);
+                    });
+                    if r.installable {
+                        let info = info.clone();
+                        let install = Button::new("install-update")
+                            .label(if downloading {
+                                s::downloading_update()
+                            } else {
+                                s::install_update()
+                            })
+                            .primary()
+                            .loading(downloading)
+                            .disabled(downloading)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.install_update(info.clone(), window, cx)
+                            }));
+                        return self.update_row(
+                            checking || downloading,
+                            Some(
+                                v_flex()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(text(s::update_found(&r.version, r.prerelease))),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(p.ink_2)
+                                            .child(text(s::install_update_note())),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap(px(8.))
+                                            .child(install)
+                                            .child(page.label(s::whats_new()).ghost()),
+                                    )
+                                    .into_any_element(),
+                            ),
+                            cx,
+                        );
+                    }
                     h_flex()
                         .flex_wrap()
                         .gap(px(8.))
@@ -3327,15 +3406,7 @@ impl GigapairApp {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(text(s::update_available(&r.version, r.prerelease))),
                         )
-                        .child(
-                            Button::new("open-release")
-                                .label(s::open_release())
-                                .primary()
-                                .on_click(move |_, _, cx| {
-                                    tracing::info!("opening the release page");
-                                    cx.open_url(&url);
-                                }),
-                        )
+                        .child(page.label(s::open_release()).primary())
                         .into_any_element()
                 }
             }),
@@ -3347,6 +3418,12 @@ impl GigapairApp {
                     .into_any_element(),
             ),
         };
+        self.update_row(checking, result, cx)
+    }
+
+    /// The version and the button, over `result`.
+    fn update_row(&self, busy: bool, result: Option<AnyElement>, cx: &mut Context<Self>) -> Div {
+        let checking = matches!(self.update, UpdateCheck::Checking);
         v_flex()
             .gap(px(6.))
             .child(
@@ -3363,7 +3440,7 @@ impl GigapairApp {
                         Button::new("check-updates")
                             .label(s::check_updates())
                             .loading(checking)
-                            .disabled(checking)
+                            .disabled(busy)
                             .on_click(
                                 cx.listener(|app, _, window, cx| app.check_updates(window, cx)),
                             ),
@@ -3515,6 +3592,14 @@ pub fn install_copy_shortcut(cx: &mut gpui_kit::App) {
         cx.stop_propagation();
     })
     .detach();
+}
+
+/// Starts Windows' installer, which opens this app again when it ends.
+fn run_installer(update: &UpdateReady) -> Result<(), String> {
+    let dirs = AppDirs::from_env().map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let args = [crate::UPDATED_TO, update.version.as_str()];
+    update::start_installer(update, &dirs, (&exe, &args)).map_err(|e| e.to_string())
 }
 
 /// Applies the `theme` setting: `light` or `dark` force that scheme,

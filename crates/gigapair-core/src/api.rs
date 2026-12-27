@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Contact, PendingPair, TransferDetails, TransferInfo};
-use crate::update::UpdateInfo;
+use crate::update::{UpdateInfo, UpdateReady};
 
 /// Bumped on incompatible changes to [`Request`], [`Response`] or [`Event`].
 pub const IPC_VERSION: u32 = 1;
@@ -116,6 +116,11 @@ pub enum Request {
     /// Asks GitHub whether a newer release exists (only when the user
     /// asks; see [`crate::update`]). Answered with [`Response::Update`].
     CheckUpdate,
+    /// Downloads the newer release's installer, where this copy can install
+    /// it ([`crate::update::Release::installable`]). Answered with
+    /// [`Response::UpdateReady`]; the client runs it, as the service has no
+    /// window for the administrator prompt.
+    DownloadUpdate,
 
     /// Turns this connection into a stream of [`Event`]s.
     Subscribe,
@@ -154,6 +159,7 @@ pub enum Response {
     Transfers(Vec<TransferInfo>),
     Config(Vec<ConfigEntry>),
     Update(UpdateInfo),
+    UpdateReady(UpdateReady),
     Details(TransferDetails),
     Error {
         message: String,
@@ -350,6 +356,7 @@ mod tests {
                     version: "0.2.0".into(),
                     url: "u".into(),
                     prerelease: false,
+                    installable: false,
                 }),
                 releases_url: "r".into(),
             }),
@@ -392,6 +399,7 @@ mod tests {
             Request::ConfigGet { key: None },
             Request::History { limit: 3 },
             Request::CheckUpdate,
+            Request::DownloadUpdate,
             Request::Relay {
                 id: "ab".into(),
                 allow: true,

@@ -346,7 +346,7 @@ pub fn spawn_service(dirs: &AppDirs) -> io::Result<()> {
 /// the service exits. Clearing the inherit flag on our std handles avoids
 /// that; `Stdio::inherit` for later children duplicates them anyway.
 #[cfg(windows)]
-fn stop_std_handle_inheritance() {
+pub(crate) fn stop_std_handle_inheritance() {
     use windows_sys::Win32::Foundation::{
         HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
     };

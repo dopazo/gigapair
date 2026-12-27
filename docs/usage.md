@@ -127,6 +127,8 @@ Not in scope for v1: one-to-many or swarm transfers, cloud storage or store-and-
 
 Keyboard shortcuts are listed in Settings: Ctrl+O / Ctrl+Shift+O to send files or a folder, Ctrl+1…9 to open a contact, Ctrl+N to add one, Ctrl+F to search the history, Ctrl+, for the settings (⌘ instead of Ctrl on macOS). Fields in Settings are saved with Enter or on leaving them; Esc cancels a rename or closes a question.
 
+**Updating:** **Settings → About → Check for updates**. On Windows (installed with the MSI), **Update now** does the rest: it downloads the update, closes Gigapair, installs it after Windows asks for permission, and opens Gigapair again. Transfers pause and continue on their own. On other systems the button opens the download page.
+
 Settings has four tabs: **General**, **Network**, **Advanced** and **About**. The app and its notifications are in English or Spanish: **Settings → General → Language** follows the system unless you choose one. The upload limit is in MB/s there (`upload_limit_kib`, in KiB/s, in the CLI). When a change only applies after the service restarts, a **Restart now** button appears; transfers continue on their own.
 
 Closing the window keeps Gigapair in the system tray (the notification area on Windows, the panel on Linux), showing the overall progress. Click the tray icon to bring the window back; quit from its menu. Quitting the app doesn't stop transfers: the background service keeps them going. To make the close button quit instead, turn off **Keep Gigapair in the tray** in Settings (`gigapair config set close_to_tray off`). Launching the app again while it's in the tray shows the existing window. `gigapair-app --background` starts it in the tray without opening the window.

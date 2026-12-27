@@ -90,7 +90,7 @@ Idioma: la UI, la CLI, los mensajes de error, el README y la documentación del 
 Compatibilidad, actualizaciones y privacidad:
 
 - **Versión de protocolo**: cada conexión entre equipos y entre cliente y servicio intercambia una versión; si no son compatibles, se muestra un aviso claro en vez de fallar a mitad de una transferencia.
-- **Actualizaciones**: la app avisa cuando hay un release nuevo en GitHub; sin actualización automática en v1.
+- **Actualizaciones**: la app avisa cuando hay un release nuevo en GitHub; sin actualización automática en v1. En Windows, instalada con el MSI, un botón descarga e instala la versión nueva cuando el usuario lo pide.
 - **Sin telemetría**: nada sale del equipo salvo la conexión con el contacto y, si hace falta, el relay. Los logs quedan locales, con opción de exportarlos para reportar errores.
 
 ## Arquitectura y stack

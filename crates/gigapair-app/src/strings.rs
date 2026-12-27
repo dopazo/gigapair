@@ -134,9 +134,13 @@ texts! {
     settings_congestion_note: "The pace (congestion control) applies to what this device sends; Gigapair detects which network each connection uses. Cubic slows down whenever packets are lost; BBR paces by the measured speed instead.", "El ritmo (control de congestión) se aplica a lo que envía este dispositivo; Gigapair detecta qué red usa cada conexión. Cubic baja la velocidad cuando se pierden paquetes; BBR se guía por la velocidad medida.";
     settings_node: "This device's ID", "ID de este dispositivo";
     check_updates: "Check for updates", "Buscar actualizaciones";
-    updates_note: "Asks GitHub for the list of Gigapair releases, only when you click. Nothing about you or your transfers is sent, and nothing is downloaded or installed.", "Pide a GitHub la lista de versiones de Gigapair, solo cuando haces clic. No se envía nada sobre ti ni tus transferencias, y no se descarga ni instala nada.";
+    updates_note: "Asks GitHub for the list of Gigapair releases, only when you click. Nothing about you or your transfers is sent, and nothing is downloaded until you choose to.", "Pide a GitHub la lista de versiones de Gigapair, solo cuando haces clic. No se envía nada sobre ti ni tus transferencias, y no se descarga nada hasta que lo elijas.";
     up_to_date: "You have the latest version.", "Tienes la última versión.";
     open_release: "Open the release page", "Abrir la página de la versión";
+    install_update: "Update now", "Actualizar ahora";
+    whats_new: "What's new", "Novedades";
+    install_update_note: "Gigapair closes, installs it and opens again. Windows will ask for permission. Transfers pause and continue on their own.", "Gigapair se cierra, la instala y vuelve a abrirse. Windows pedirá permiso. Las transferencias se pausan y continúan solas.";
+    downloading_update: "Downloading…", "Descargando…";
 }
 
 texts! {
@@ -233,11 +237,43 @@ pub fn version_line(version: &str) -> String {
     format!("Gigapair {version}")
 }
 
+pub fn updated(version: &str) -> String {
+    pick(
+        format!("Gigapair was updated to {version}"),
+        format!("Gigapair se actualizó a la versión {version}"),
+    )
+}
+
+pub fn not_updated(version: &str) -> String {
+    pick(
+        format!(
+            "Gigapair {version} wasn't installed. Try again in Settings → About, or download it from the release page."
+        ),
+        format!(
+            "No se instaló Gigapair {version}. Vuelve a intentarlo en Configuración → Acerca de, o descárgala de la página de la versión."
+        ),
+    )
+}
+
+/// `Gigapair 1.2.3 (pre-release) is available.`
+pub fn update_found(version: &str, prerelease: bool) -> String {
+    let kind = prerelease_mark(prerelease);
+    pick(
+        format!("Gigapair {version}{kind} is available."),
+        format!("Gigapair {version}{kind} está disponible."),
+    )
+}
+
+fn prerelease_mark(prerelease: bool) -> &'static str {
+    if prerelease {
+        pick(" (pre-release)", " (versión preliminar)")
+    } else {
+        ""
+    }
+}
+
 pub fn update_available(version: &str, prerelease: bool) -> String {
-    let kind = match prerelease {
-        true => pick(" (pre-release)", " (versión preliminar)"),
-        false => "",
-    };
+    let kind = prerelease_mark(prerelease);
     pick(
         format!(
             "Gigapair {version}{kind} is available. Download it and install it over this version: your contacts, settings and history are kept."

@@ -263,6 +263,11 @@ impl Inner {
                 self.save_config()?;
                 Response::Ok
             }
+            Request::DownloadUpdate => Response::UpdateReady(
+                crate::update::download(&self.dirs)
+                    .await
+                    .map_err(|e| EngineError::user(e.to_string()))?,
+            ),
             Request::CheckUpdate => Response::Update(
                 crate::update::check()
                     .await
