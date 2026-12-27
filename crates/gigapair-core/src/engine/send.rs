@@ -476,12 +476,13 @@ fn asks_about(inner: &Inner, row: &TransferRow, path: &ConnInfo) -> bool {
 
 /// The path data would take. A connection often starts on a relay and turns
 /// direct a moment later, so give it that moment before asking about the
-/// relay; once asked, answer right away. Also returns whether to ask.
+/// relay; once asked, answer right away. Also returns whether to ask, and
+/// whether that question was already open when this started.
 async fn path_for_data(
     inner: &Arc<Inner>,
     conn: &Connection,
     row: &TransferRow,
-) -> (Option<ConnInfo>, bool) {
+) -> (Option<ConnInfo>, bool, bool) {
     let asked = inner
         .live()
         .get(&row.id)
@@ -500,7 +501,7 @@ async fn path_for_data(
             asks_about(inner, now.as_ref().unwrap_or(row), c)
         });
         if !ask || asked || Instant::now() >= deadline || conn.close_reason().is_some() {
-            return (info, ask);
+            return (info, ask, asked);
         }
         inner.set_note(
             &row.id,
@@ -591,7 +592,7 @@ pub(super) async fn serve_get(
         }
         _ => {}
     }
-    let (info, ask) = path_for_data(inner, conn, &row).await;
+    let (info, ask, asked) = path_for_data(inner, conn, &row).await;
     if inner.config().direct_only && info.as_ref().is_some_and(|c| c.kind == ConnKind::Relay) {
         return reply_err(
             &mut send,
@@ -606,7 +607,11 @@ pub(super) async fn serve_get(
         let mut relay = relay.clone();
         relay.same_network = inner.peer_on_same_network(peer);
         inner.set_note(id, None);
-        inner.set_relay_question(id, Some(relay));
+        // If it was already asked, leave it: the answer may have arrived a
+        // moment ago ("look again"), and this would undo it.
+        if !asked {
+            inner.set_relay_question(id, Some(relay));
+        }
         // The receiver keeps trying, so a direct connection made meanwhile
         // starts the transfer without an answer.
         return reply_err(

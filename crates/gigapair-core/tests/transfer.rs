@@ -15,6 +15,7 @@ use gigapair_core::dirs::AppDirs;
 use gigapair_core::engine::{Engine, EngineOptions, NetworkMode};
 use gigapair_core::keys;
 use gigapair_core::types::{ConnKind, Direction, TransferInfo, TransferStatus};
+use tokio::sync::broadcast::error::RecvError;
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -680,9 +681,27 @@ async fn asks_before_using_a_relay() {
         Response::Error { .. }
     ));
     // "Look again" finds nothing and asks again.
+    // Through events: polling could miss the moment without a question.
+    let mut events = a.subscribe();
     a.handle(answer(false)).await;
-    wait_for(&a, &id, "looking again", |t| t.relay_question.is_none()).await;
-    wait_for(&a, &id, "asked again", |t| t.relay_question.is_some()).await;
+    for asking in [false, true] {
+        let changed = async {
+            loop {
+                match events.recv().await {
+                    Ok(Event::Transfer(t))
+                        if t.id == id && t.relay_question.is_some() == asking =>
+                    {
+                        return;
+                    }
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => panic!("the engine stopped"),
+                }
+            }
+        };
+        tokio::time::timeout(TIMEOUT, changed)
+            .await
+            .unwrap_or_else(|_| panic!("the question never became {asking}"));
+    }
     a.handle(answer(true)).await;
     assert_eq!(done(&id).await, ConnKind::Relay);
 
