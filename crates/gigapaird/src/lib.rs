@@ -8,6 +8,7 @@
 
 mod awake;
 mod notify;
+mod strings;
 
 use std::path::PathBuf;
 use std::sync::Arc;

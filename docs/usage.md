@@ -127,7 +127,7 @@ Not in scope for v1: one-to-many or swarm transfers, cloud storage or store-and-
 
 Keyboard shortcuts are listed in Settings: Ctrl+O / Ctrl+Shift+O to send files or a folder, Ctrl+1…9 to open a contact, Ctrl+N to add one, Ctrl+F to search the history, Ctrl+, for the settings (⌘ instead of Ctrl on macOS). Fields in Settings are saved with Enter or on leaving them; Esc cancels a rename or closes a question.
 
-Settings has four tabs: **General**, **Network**, **Advanced** and **About**. The upload limit is in MB/s there (`upload_limit_kib`, in KiB/s, in the CLI). When a change only applies after the service restarts, a **Restart now** button appears; transfers continue on their own.
+Settings has four tabs: **General**, **Network**, **Advanced** and **About**. The app and its notifications are in English or Spanish: **Settings → General → Language** follows the system unless you choose one. The upload limit is in MB/s there (`upload_limit_kib`, in KiB/s, in the CLI). When a change only applies after the service restarts, a **Restart now** button appears; transfers continue on their own.
 
 Closing the window keeps Gigapair in the system tray (the notification area on Windows, the panel on Linux), showing the overall progress. Click the tray icon to bring the window back; quit from its menu. Quitting the app doesn't stop transfers: the background service keeps them going. To make the close button quit instead, turn off **Keep Gigapair in the tray** in Settings (`gigapair config set close_to_tray off`). Launching the app again while it's in the tray shows the existing window. `gigapair-app --background` starts it in the tray without opening the window.
 
@@ -239,7 +239,7 @@ gigapair config set congestion_local bbr      # sending pace on the same network
 gigapair config set congestion_internet bbr   # the same over the internet or a relay (default cubic)
 ```
 
-Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `sounds`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `direct_only`, `ask_before_relay`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
+Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `sounds`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `language` (`system`, `en` or `es`; the app and its notifications, not the CLI), `direct_only`, `ask_before_relay`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
 
 **Service and logs:**
 

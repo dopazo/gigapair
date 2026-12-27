@@ -85,7 +85,7 @@ Las prioridades usan MoSCoW: Must para v1, Should si alcanza, Could para despué
 | RNF-11 | Mantenibilidad | Núcleo de transferencia independiente de la UI, con versión de GPUI fijada |
 | RNF-12 | Espacio en disco | Recibir un archivo no debe ocupar el doble de su tamaño (sin copia final de 200 GB) |
 
-Idioma: la UI, la CLI, los mensajes de error, el README y la documentación del repositorio van en inglés. Los textos de interfaz que aparecen en este spec en español son descriptivos; los definitivos se escriben en inglés, dejando los strings centralizados para traducir más adelante si hace falta.
+Idioma: la UI, la CLI, los mensajes de error, el README y la documentación del repositorio van en inglés. Los textos de interfaz que aparecen en este spec en español son descriptivos; los definitivos se escriben en inglés, dejando los strings centralizados. La app de escritorio y las notificaciones también están en español: por defecto siguen el idioma del sistema y se elige en la configuración.
 
 Compatibilidad, actualizaciones y privacidad:
 

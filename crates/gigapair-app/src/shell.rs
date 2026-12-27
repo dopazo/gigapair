@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use gigapair_core::api::{Event, Request, Response};
 use gigapair_core::dirs::AppDirs;
+use gigapair_core::lang::{self, Language};
 use gigapair_core::types::TransferInfo;
 use gpui_kit::component::Theme;
 use gpui_kit::{
@@ -189,6 +190,21 @@ pub fn set_sounds(on: bool, cx: &mut App) {
     cx.global_mut::<Shell>().sounds = Some(on);
 }
 
+/// The `language` setting was read or changed. Returns whether the texts
+/// changed.
+pub fn set_language(language: Language, cx: &mut App) -> bool {
+    let before = lang::current();
+    lang::set(language);
+    let changed = lang::current() != before;
+    if changed {
+        tracing::info!(?language, "language changed");
+        // Its status line has words in every state, so this redraws it.
+        refresh_tray(cx);
+        cx.refresh_windows();
+    }
+    changed
+}
+
 fn on_backend(msg: BackendMsg, cx: &mut App) {
     let shell = cx.global_mut::<Shell>();
     match &msg {
@@ -272,9 +288,18 @@ fn load_state(cx: &mut App) {
                     .and_then(|e| e.value.as_deref())
                     .is_none_or(|v| v == "true")
             };
+            let language = entries
+                .iter()
+                .find(|e| e.key == "language")
+                .and_then(|e| Language::parse(e.value.as_deref().unwrap_or_default()))
+                .unwrap_or_default();
             cx.update(|cx| {
                 set_close_to_tray(on("close_to_tray"), cx);
                 set_sounds(on("sounds"), cx);
+                // The window reads the setting itself, to update its fields.
+                if cx.global::<Shell>().window.is_none() {
+                    set_language(language, cx);
+                }
             });
         }
     })

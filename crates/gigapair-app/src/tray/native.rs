@@ -14,14 +14,16 @@ const ICON_SIZE: u32 = 32;
 pub struct Tray {
     icon: TrayIcon,
     status: MenuItem,
+    open: MenuItem,
+    quit: MenuItem,
     view: Option<TrayView>,
 }
 
 impl Tray {
     pub fn new(actions: ActionSender) -> Result<Self, String> {
-        let status = MenuItem::new(s::TRAY_DISCONNECTED, false, None);
-        let open = MenuItem::new(s::TRAY_OPEN, true, None);
-        let quit = MenuItem::new(s::TRAY_QUIT, true, None);
+        let status = MenuItem::new(s::tray_disconnected(), false, None);
+        let open = MenuItem::new(s::tray_open(), true, None);
+        let quit = MenuItem::new(s::tray_quit(), true, None);
         let menu = Menu::new();
         menu.append_items(&[&status, &PredefinedMenuItem::separator(), &open, &quit])
             .map_err(|e| e.to_string())?;
@@ -62,6 +64,8 @@ impl Tray {
         Ok(Self {
             icon,
             status,
+            open,
+            quit,
             view: None,
         })
     }
@@ -69,6 +73,9 @@ impl Tray {
     pub fn set(&mut self, view: &TrayView) {
         let busy_changed = self.view.as_ref().is_none_or(|v| v.busy != view.busy);
         self.status.set_text(&view.status);
+        // The language may have changed.
+        self.open.set_text(s::tray_open());
+        self.quit.set_text(s::tray_quit());
         let _ = self.icon.set_tooltip(Some(view.tooltip()));
         if busy_changed && let Ok(i) = make_icon(view.busy) {
             let _ = self.icon.set_icon(Some(i));

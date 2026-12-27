@@ -18,6 +18,7 @@ mod strings;
 mod style;
 mod tray;
 
+use gigapair_core::config::Config;
 use gigapair_core::dirs::AppDirs;
 use gpui_kit::App;
 
@@ -46,6 +47,11 @@ pub fn main() {
         logs = %dirs.logs.display(),
         "Gigapair app starting"
     );
+
+    // Before the service answers, so that nothing shows in another language
+    // first. A file that can't be read is the service's to report.
+    let config = Config::load(&dirs.config_file()).unwrap_or_default();
+    gigapair_core::lang::set(config.language);
 
     let primary = match single::claim(&dirs) {
         single::Instance::Primary(p) => p,
