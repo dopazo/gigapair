@@ -220,6 +220,7 @@
             <Directory Id='ProgramMenuFolder'>
                 <Directory Id='ApplicationProgramsFolder' Name='Gigapair'/>
             </Directory>
+            <Directory Id='DesktopFolder' Name='Desktop'/>
         </Directory>
 
         <DirectoryRef Id='ApplicationProgramsFolder'>
@@ -236,6 +237,26 @@
                     Root='HKCU'
                     Key='Software\gigapair\Gigapair'
                     Name='startMenuShortcut'
+                    Type='integer'
+                    Value='1'
+                    KeyPath='yes'/>
+            </Component>
+        </DirectoryRef>
+
+        <!-- Optional: see the DesktopShortcut feature. -->
+        <DirectoryRef Id='DesktopFolder'>
+            <Component Id='DesktopShortcut' Guid='3E1B7C52-8F0D-4A6B-9D35-5C2A71E4B806'>
+                <Shortcut
+                    Id='AppDesktopShortcut'
+                    Name='Gigapair'
+                    Description='Move very large files between your devices'
+                    Target='[Bin]gigapair-app.exe'
+                    WorkingDirectory='Bin'
+                    Icon='ProductICO'/>
+                <RegistryValue
+                    Root='HKCU'
+                    Key='Software\gigapair\Gigapair'
+                    Name='desktopShortcut'
                     Type='integer'
                     Value='1'
                     KeyPath='yes'/>
@@ -273,6 +294,20 @@
                 Absent='allow'>
                 <ComponentRef Id='Path'/>
             </Feature>
+
+            <!-- Off (level 2) unless its checkbox on the last page before
+                 installing is ticked. Hidden in the feature tree, so there
+                 is only one place to choose it. Unattended installs get it
+                 with ADDLOCAL=ALL. -->
+            <Feature
+                Id='DesktopShortcut'
+                Title='Desktop shortcut'
+                Level='2'
+                Display='hidden'
+                Absent='allow'
+                AllowAdvertise='no'>
+                <ComponentRef Id='DesktopShortcut'/>
+            </Feature>
         </Feature>
 
         <SetProperty Id='ARPINSTALLLOCATION' Value='[APPLICATIONFOLDER]' After='CostFinalize'/>
@@ -305,8 +340,44 @@
             Impersonate='yes'
             Return='ignore'/>
 
+        <!-- An update starts with the choice made last time
+             (MigrateFeatureStates copies it from the installed version). -->
+        <SetProperty Id='DESKTOPSHORTCUT' Value='1' Sequence='ui' After='MigrateFeatureStates'>
+            <![CDATA[&DesktopShortcut = 3]]>
+        </SetProperty>
+
         <UI>
             <UIRef Id='WixUI_FeatureTree'/>
+
+            <!-- WixUI's VerifyReadyDlg (which can't be extended) for a first
+                 install or an update, plus the desktop shortcut checkbox.
+                 It is here and not next to "Open Gigapair" because after the
+                 install it is too late for the installer to add a file that
+                 it also removes when uninstalling. -->
+            <Dialog Id='ReadyDlg' Width='370' Height='270' Title='!(loc.VerifyReadyDlg_Title)' TrackDiskSpace='yes'>
+                <Control Id='Install' Type='PushButton' ElevationShield='yes' X='212' Y='243' Width='80' Height='17' Default='yes' Text='!(loc.VerifyReadyDlgInstall)'>
+                    <Publish Event='AddLocal' Value='DesktopShortcut' Order='1'>DESKTOPSHORTCUT = 1</Publish>
+                    <Publish Event='Remove' Value='DesktopShortcut' Order='2'><![CDATA[DESKTOPSHORTCUT <> 1]]></Publish>
+                    <Publish Event='EndDialog' Value='Return' Order='3'><![CDATA[OutOfDiskSpace <> 1]]></Publish>
+                    <Publish Event='SpawnDialog' Value='OutOfRbDiskDlg' Order='4'>OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST="P" OR NOT PROMPTROLLBACKCOST)</Publish>
+                    <Publish Event='EndDialog' Value='Return' Order='5'>OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST="D"</Publish>
+                    <Publish Event='EnableRollback' Value='False' Order='6'>OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST="D"</Publish>
+                    <Publish Event='SpawnDialog' Value='OutOfDiskDlg' Order='7'>(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST="F")</Publish>
+                </Control>
+                <Control Id='Back' Type='PushButton' X='156' Y='243' Width='56' Height='17' Text='!(loc.WixUIBack)'>
+                    <Publish Event='NewDialog' Value='CustomizeDlg'>1</Publish>
+                </Control>
+                <Control Id='Cancel' Type='PushButton' X='304' Y='243' Width='56' Height='17' Cancel='yes' Text='!(loc.WixUICancel)'>
+                    <Publish Event='SpawnDialog' Value='CancelDlg'>1</Publish>
+                </Control>
+                <Control Id='Text' Type='Text' X='25' Y='70' Width='320' Height='50' Text='!(loc.VerifyReadyDlgInstallText)'/>
+                <Control Id='DesktopShortcut' Type='CheckBox' X='25' Y='130' Width='320' Height='17' Property='DESKTOPSHORTCUT' CheckBoxValue='1' Text='Create a &amp;desktop shortcut'/>
+                <Control Id='Title' Type='Text' X='15' Y='15' Width='300' Height='15' Transparent='yes' NoPrefix='yes' Text='!(loc.VerifyReadyDlgInstallTitle)'/>
+                <Control Id='BannerBitmap' Type='Bitmap' X='0' Y='0' Width='370' Height='44' TabSkip='no' Text='!(loc.VerifyReadyDlgBannerBitmap)'/>
+                <Control Id='BannerLine' Type='Line' X='0' Y='44' Width='370' Height='0'/>
+                <Control Id='BottomLine' Type='Line' X='0' Y='234' Width='370' Height='0'/>
+            </Dialog>
+            <Publish Dialog='CustomizeDlg' Control='Next' Event='NewDialog' Value='ReadyDlg' Order='99'>NOT Installed</Publish>
 
             <Publish Dialog='ExitDialog' Control='Finish' Event='DoAction' Value='LaunchApp'>WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
             

@@ -41,7 +41,7 @@ There are no builds for ARM Linux or musl (Alpine) yet.
 
 ### Windows
 
-The MSI installs to `C:\Program Files\gigapair\bin\` for all users, with a Start menu entry, the CLI on the `PATH` and the firewall exception. Windows shows a UAC prompt that the user approves:
+The MSI installs to `C:\Program Files\gigapair\bin\` for all users, with a Start menu entry, the CLI on the `PATH` and the firewall exception. A desktop shortcut is optional: a checkbox in the wizard, or `ADDLOCAL=ALL` added to an unattended `msiexec` command. Windows shows a UAC prompt that the user approves:
 
 ```powershell
 $msi = "$env:TEMP\gigapair.msi"; $log = "$env:TEMP\gigapair-install.log"
