@@ -152,6 +152,12 @@ pub fn status_header(info: &StatusInfo) -> String {
     if info.restart_needed {
         lines.push(RESTART_NEEDED.to_owned());
     }
+    if let Some(r) = &info.update {
+        lines.push(format!(
+            "Update:      Gigapair {} is available (`gigapair check-update`)",
+            r.version
+        ));
+    }
     lines.join("\n")
 }
 

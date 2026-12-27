@@ -15,7 +15,7 @@ use crate::dirs::AppDirs;
 /// Days of logs kept per program.
 pub const KEEP_DAYS: usize = 7;
 
-const DEFAULT_FILTER: &str = "info,iroh=warn,noq=warn,noq_proto=warn";
+const DEFAULT_FILTER: &str = "info,iroh=warn,noq=warn,noq_proto=warn,netwatch=error";
 
 /// Starts logging to a daily file (and to stderr when `stderr`). Keep the
 /// returned guard alive until the program ends: dropping it flushes the

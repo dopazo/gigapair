@@ -2,8 +2,9 @@
 //! whether one is newer than this version.
 //!
 //! Only when the user asks (Settings → Check for updates, `gigapair
-//! check-update`): besides contacts and relays, Gigapair never contacts anything
-//! on its own (no telemetry). The request carries no data about this
+//! check-update`) or once a day if they turned that on (`auto_check_updates`,
+//! off by default): besides contacts and relays, Gigapair never contacts
+//! anything on its own (no telemetry). The request carries no data about this
 //! device beyond what any HTTPS request does (the IP address and a
 //! `gigapair/<version>` user agent).
 //!

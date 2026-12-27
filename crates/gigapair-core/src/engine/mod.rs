@@ -34,6 +34,7 @@ use crate::pairing::PairSecret;
 use crate::types::{
     ConnInfo, Contact, Direction, PendingPair, TransferInfo, TransferStatus, now_secs,
 };
+use crate::update::Release;
 
 pub use meter::MeterTotals;
 pub use net::NetError;
@@ -96,6 +97,10 @@ pub(crate) struct Inner {
     pub active_tx: watch::Sender<bool>,
     pub keeping_awake: AtomicBool,
     pub task_gen: AtomicU64,
+    /// Contacts whose last connection attempt failed.
+    pub unreachable: net::Unreachable,
+    /// A newer release found by the daily check, if it is on.
+    pub update: Mutex<Option<Release>>,
     /// Tests: report every connection as relayed.
     pub pretend_relay: AtomicBool,
     /// The settings the service started with.
@@ -215,9 +220,12 @@ impl Engine {
             active_tx,
             keeping_awake: AtomicBool::new(false),
             task_gen: AtomicU64::new(0),
+            unreachable: net::Unreachable::default(),
+            update: Mutex::new(None),
         });
 
         tokio::spawn(net::accept_loop(inner.clone()));
+        tokio::spawn(update_loop(inner.clone()));
         tokio::spawn(net::ping_loop(inner.clone(), closed_rx));
         tokio::spawn(sample_loop(inner.clone()));
         inner.resume_all();
@@ -760,6 +768,49 @@ impl Inner {
         let mut list: Vec<_> = map.values().map(|e| e.info.clone()).collect();
         list.sort_by_key(|p| p.expires_at);
         list
+    }
+}
+
+/// Asks GitHub for a newer release once a day, only while the user has that
+/// turned on (`auto_check_updates`, off by default).
+async fn update_loop(inner: Arc<Inner>) {
+    const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+    /// After an error (no internet yet, for example).
+    const RETRY: Duration = Duration::from_secs(60 * 60);
+    if inner.network != NetworkMode::Internet {
+        return;
+    }
+    let mut tick = tokio::time::interval(Duration::from_secs(30));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick.tick().await; // The first one is immediate; let the network come up.
+    let mut next = Instant::now();
+    loop {
+        tokio::select! {
+            _ = inner.shutdown.cancelled() => return,
+            _ = tick.tick() => {}
+        }
+        if !inner.config().auto_check_updates {
+            // Turning it off also withdraws what it found.
+            *inner.update.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            next = Instant::now();
+            continue;
+        }
+        if Instant::now() < next {
+            continue;
+        }
+        match crate::update::check().await {
+            Ok(info) => {
+                next = Instant::now() + EVERY;
+                *inner.update.lock().unwrap_or_else(|p| p.into_inner()) = info.newer.clone();
+                if let Some(release) = info.newer {
+                    inner.emit(Event::UpdateAvailable(release));
+                }
+            }
+            Err(e) => {
+                next = Instant::now() + RETRY;
+                tracing::info!("daily update check failed: {e}");
+            }
+        }
     }
 }
 

@@ -306,6 +306,11 @@ impl Inner {
                 })
                 .count() as u32,
             restart_needed: self.restart_needed(&cfg),
+            update: self
+                .update
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
         }
     }
 

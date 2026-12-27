@@ -1,7 +1,8 @@
 //! Endpoint setup, connections and the incoming request dispatcher.
 
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::{
@@ -255,24 +256,117 @@ fn learn_from_conn(inner: &Inner, conn: &Connection, remote: EndpointId) {
     }
 }
 
-/// Logs a connection attempt that was dropped before it finished (for
-/// example by the caller's own timeout), which would otherwise leave a
-/// "connecting" line with no outcome.
-struct AttemptGuard {
-    peer: String,
+/// Failed attempts in a row per device. An offline contact is dialed every
+/// [`PING_INTERVAL`], so only the first failure is logged as such; the rest
+/// are debug lines, counted in the next "connected" line.
+#[derive(Clone, Default)]
+pub struct Unreachable(Arc<Mutex<HashMap<EndpointId, u32>>>);
+
+impl Unreachable {
+    /// Failures in a row so far.
+    fn count(&self, peer: &EndpointId) -> u32 {
+        let map = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        map.get(peer).copied().unwrap_or(0)
+    }
+
+    /// Adds one; true if it is the first.
+    fn failed(&self, peer: EndpointId) -> bool {
+        let mut map = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let n = map.entry(peer).or_insert(0);
+        *n = n.saturating_add(1);
+        *n == 1
+    }
+
+    /// Forgets them; returns how many there were.
+    fn connected(&self, peer: &EndpointId) -> u32 {
+        let mut map = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        map.remove(peer).unwrap_or(0)
+    }
+}
+
+/// Logs how a connection attempt ended, also when it is dropped before it
+/// finishes (for example by the caller's own timeout).
+struct Attempt {
+    peer: EndpointId,
+    candidates: String,
     started: Instant,
+    unreachable: Unreachable,
     done: bool,
 }
 
-impl Drop for AttemptGuard {
+impl Attempt {
+    fn failed(&mut self, why: &str) {
+        self.done = true;
+        let peer = self.peer.fmt_short();
+        let elapsed_ms = self.started.elapsed().as_millis() as u64;
+        let candidates = &self.candidates;
+        if self.unreachable.failed(self.peer) {
+            tracing::info!(
+                %peer, elapsed_ms, %candidates,
+                "could not connect: {why}; it is tried again, without logging each attempt"
+            );
+        } else {
+            tracing::debug!(%peer, elapsed_ms, %candidates, "could not connect: {why}");
+        }
+    }
+}
+
+impl Drop for Attempt {
     fn drop(&mut self) {
         if !self.done {
-            tracing::info!(
-                peer = %self.peer,
-                elapsed_ms = self.started.elapsed().as_millis() as u64,
-                "connection attempt abandoned (no answer in time)"
-            );
+            self.failed("no answer in time");
         }
+    }
+}
+
+/// Counts packets that look like a new connection but can't be decrypted.
+/// They never reach the handshake: usually late or repeated packets of an
+/// earlier attempt. Logged one by one they bury everything else, so there is
+/// one line per [`Self::EVERY`], with where they came from.
+#[derive(Default)]
+struct Undecipherable {
+    sources: BTreeMap<String, u32>,
+    last: Option<Instant>,
+}
+
+impl Undecipherable {
+    const EVERY: Duration = Duration::from_secs(60 * 60);
+    /// Addresses named in a line; anyone can send these packets.
+    const MAX_SOURCES: usize = 20;
+
+    /// Returns the line to log, if it is time for one.
+    fn add(&mut self, source: String, now: Instant) -> Option<String> {
+        if self.sources.len() < Self::MAX_SOURCES || self.sources.contains_key(&source) {
+            *self.sources.entry(source).or_insert(0) += 1;
+        } else {
+            *self.sources.entry("others".into()).or_insert(0) += 1;
+        }
+        if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < Self::EVERY)
+        {
+            return None;
+        }
+        self.last = Some(now);
+        let list: Vec<String> = std::mem::take(&mut self.sources)
+            .into_iter()
+            .map(|(from, n)| format!("{from} x{n}"))
+            .collect();
+        Some(list.join(", "))
+    }
+}
+
+/// Who an incoming connection comes from, for the logs.
+fn describe_incoming(addr: &iroh::endpoint::IncomingAddr) -> String {
+    use iroh::endpoint::IncomingAddr;
+    match addr {
+        IncomingAddr::Ip(ip) => format!("ip {ip}"),
+        IncomingAddr::Relay { url, endpoint_id } => format!(
+            "relay {} (peer {})",
+            url.host_str().unwrap_or("?"),
+            endpoint_id.fmt_short()
+        ),
+        other => format!("{other:?}"),
     }
 }
 
@@ -554,12 +648,18 @@ impl Inner {
     pub(super) async fn connect_addr(&self, addr: EndpointAddr) -> Result<Connection, NetError> {
         let peer = addr.id;
         let candidates = describe_addrs(addr.addrs.iter());
-        tracing::info!(peer = %peer.fmt_short(), %candidates, "connecting");
+        if self.unreachable.count(&peer) == 0 {
+            tracing::info!(peer = %peer.fmt_short(), %candidates, "connecting");
+        } else {
+            tracing::debug!(peer = %peer.fmt_short(), %candidates, "connecting");
+        }
         let pace = Pace::new(&self.config());
         let started = Instant::now();
-        let mut attempt = AttemptGuard {
-            peer: peer.fmt_short().to_string(),
+        let mut attempt = Attempt {
+            peer,
+            candidates,
             started,
+            unreachable: self.unreachable.clone(),
             done: false,
         };
         let result = tokio::time::timeout(CONNECT_TIMEOUT, async {
@@ -572,32 +672,23 @@ impl Inner {
                 .map_err(|e| e.to_string())
         })
         .await;
-        attempt.done = true;
         let conn = match result {
             Ok(Ok(conn)) => conn,
             Ok(Err(e)) => {
-                tracing::warn!(
-                    peer = %peer.fmt_short(),
-                    elapsed_ms = started.elapsed().as_millis() as u64,
-                    %candidates,
-                    "connection failed: {e}"
-                );
+                attempt.failed(&e);
                 return Err(NetError::Connect(e.to_string()));
             }
             Err(_) => {
-                tracing::warn!(
-                    peer = %peer.fmt_short(),
-                    elapsed_ms = started.elapsed().as_millis() as u64,
-                    %candidates,
-                    "connection timed out"
-                );
+                attempt.failed("timed out");
                 return Err(NetError::Connect("timed out".into()));
             }
         };
+        attempt.done = true;
         tracing::info!(
             peer = %peer.fmt_short(),
             elapsed_ms = started.elapsed().as_millis() as u64,
             paths = %describe_paths(&conn),
+            failed_attempts_before = self.unreachable.connected(&peer),
             "connected"
         );
         watch_paths(self, &conn, pace, "outgoing");
@@ -716,6 +807,7 @@ impl Inner {
 }
 
 pub(super) async fn accept_loop(inner: Arc<Inner>) {
+    let undecipherable = Arc::new(Mutex::new(Undecipherable::default()));
     loop {
         let incoming = tokio::select! {
             _ = inner.shutdown.cancelled() => return,
@@ -723,6 +815,7 @@ pub(super) async fn accept_loop(inner: Arc<Inner>) {
         };
         let Some(incoming) = incoming else { return };
         let inner = inner.clone();
+        let undecipherable = undecipherable.clone();
         tokio::spawn(async move {
             let pace = Pace::new(&inner.config());
             let config = inner
@@ -730,10 +823,22 @@ pub(super) async fn accept_loop(inner: Arc<Inner>) {
                 .create_server_config_builder(vec![ALPN.to_vec()])
                 .set_transport_config(transport_config(pace.clone()))
                 .build();
+            let from = describe_incoming(&incoming.remote_addr());
             let accepting = match incoming.accept_with(Arc::new(config)) {
                 Ok(a) => a,
                 Err(e) => {
-                    tracing::info!("incoming connection failed: {e}");
+                    tracing::debug!(%from, "incoming connection refused: {e}");
+                    let line = undecipherable
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .add(from, Instant::now());
+                    if let Some(sources) = line {
+                        tracing::info!(
+                            %sources,
+                            "ignored packets that aren't a valid new connection \
+                             (harmless; logged at most once an hour)"
+                        );
+                    }
                     return;
                 }
             };
@@ -750,6 +855,7 @@ pub(super) async fn accept_loop(inner: Arc<Inner>) {
                     handle_conn(inner, conn).await
                 }
                 Err(e) => tracing::info!(
+                    %from,
                     elapsed_ms = started.elapsed().as_millis() as u64,
                     "incoming connection failed: {e}"
                 ),
@@ -959,6 +1065,32 @@ async fn ping(inner: Arc<Inner>, id: EndpointId, timeout: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undecipherable_packets_are_summed_up_hourly() {
+        let mut u = Undecipherable::default();
+        let t = Instant::now();
+        let min = |n: u64| t + Duration::from_secs(n * 60);
+        assert_eq!(u.add("a".into(), min(0)).as_deref(), Some("a x1"));
+        assert_eq!(u.add("a".into(), min(1)), None);
+        assert_eq!(u.add("b".into(), min(2)), None);
+        assert_eq!(u.add("a".into(), min(61)).as_deref(), Some("a x2, b x1"));
+        // Not even a flood from many addresses grows without limit.
+        for i in 0..1000 {
+            assert_eq!(u.add(format!("x{i}"), min(62)), None);
+        }
+        assert!(u.sources.len() <= Undecipherable::MAX_SOURCES + 1);
+    }
+
+    #[test]
+    fn only_the_first_failure_in_a_row_stands_out() {
+        let peer = SecretKey::from_bytes(&[7; 32]).public();
+        let u = Unreachable::default();
+        assert!(u.failed(peer));
+        assert!(!u.failed(peer));
+        assert_eq!(u.connected(&peer), 2);
+        assert!(u.failed(peer), "offline again");
+    }
 
     fn ips(list: &[&str]) -> Vec<IpAddr> {
         list.iter().map(|s| s.parse().unwrap()).collect()

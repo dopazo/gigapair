@@ -115,7 +115,7 @@ async fn run(dirs: AppDirs) -> Result<()> {
     );
 
     awake::spawn(engine.clone());
-    notify::spawn(engine.clone());
+    notify::spawn(engine.clone(), &dirs);
 
     let stop = Arc::new(Notify::new());
     let accept = {

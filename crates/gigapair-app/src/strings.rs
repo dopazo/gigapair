@@ -134,7 +134,10 @@ texts! {
     settings_congestion_note: "The pace (congestion control) applies to what this device sends; Gigapair detects which network each connection uses. Cubic slows down whenever packets are lost; BBR paces by the measured speed instead.", "El ritmo (control de congestión) se aplica a lo que envía este dispositivo; Gigapair detecta qué red usa cada conexión. Cubic baja la velocidad cuando se pierden paquetes; BBR se guía por la velocidad medida.";
     settings_node: "This device's ID", "ID de este dispositivo";
     check_updates: "Check for updates", "Buscar actualizaciones";
-    updates_note: "Asks GitHub for the list of Gigapair releases, only when you click. Nothing about you or your transfers is sent, and nothing is downloaded until you choose to.", "Pide a GitHub la lista de versiones de Gigapair, solo cuando haces clic. No se envía nada sobre ti ni tus transferencias, y no se descarga nada hasta que lo elijas.";
+    updates_note: "Asks GitHub for the list of Gigapair releases, only when you click or if you turn on the daily check. Nothing about you or your transfers is sent, and nothing is downloaded until you choose to.", "Pide a GitHub la lista de versiones de Gigapair, solo cuando haces clic o si activas la búsqueda diaria. No se envía nada sobre ti ni tus transferencias, y no se descarga nada hasta que lo elijas.";
+    settings_auto_check: "Tell me about new versions", "Avisarme de versiones nuevas";
+    settings_auto_check_text: "Asks GitHub once a day. It never installs anything on its own.", "Consulta a GitHub una vez al día. Nunca instala nada por su cuenta.";
+    see_update: "See update", "Ver actualización";
     up_to_date: "You have the latest version.", "Tienes la última versión.";
     open_release: "Open the release page", "Abrir la página de la versión";
     install_update: "Update now", "Actualizar ahora";

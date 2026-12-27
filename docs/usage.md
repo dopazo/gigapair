@@ -127,7 +127,9 @@ Not in scope for v1: one-to-many or swarm transfers, cloud storage or store-and-
 
 Keyboard shortcuts are listed in Settings: Ctrl+O / Ctrl+Shift+O to send files or a folder, Ctrl+1…9 to open a contact, Ctrl+N to add one, Ctrl+F to search the history, Ctrl+, for the settings (⌘ instead of Ctrl on macOS). Fields in Settings are saved with Enter or on leaving them; Esc cancels a rename or closes a question.
 
-**Updating:** **Settings → About → Check for updates**. On Windows (installed with the MSI), **Update now** does the rest: it downloads the update, closes Gigapair, installs it after Windows asks for permission, and opens Gigapair again. Transfers pause and continue on their own. On other systems the button opens the download page.
+**Updating:** **Settings → About → Check for updates**. On Windows (installed with the MSI), **Update now** does the rest: it downloads the update, closes Gigapair, installs it after Windows asks for permission, and opens Gigapair again. Transfers pause and continue on their own. On other systems the button opens the download page. To hear about new versions without looking, turn on **Tell me about new versions** there (`gigapair config set auto_check_updates on`): Gigapair then asks GitHub once a day, and shows a notification and a line in the app. It is off by default and never installs anything on its own.
+
+**Notifications:** on Windows, and on Linux desktops whose notifications have buttons, you can **Accept** or **Decline** a transfer from its notification, and open a received file's folder with **Show in folder**. On Windows, clicking the notification itself opens Gigapair.
 
 Settings has four tabs: **General**, **Network**, **Advanced** and **About**. The app and its notifications are in English or Spanish: **Settings → General → Language** follows the system unless you choose one. The upload limit is in MB/s there (`upload_limit_kib`, in KiB/s, in the CLI). When a change only applies after the service restarts, a **Restart now** button appears; transfers continue on their own.
 
@@ -241,7 +243,7 @@ gigapair config set congestion_local bbr      # sending pace on the same network
 gigapair config set congestion_internet bbr   # the same over the internet or a relay (default cubic)
 ```
 
-Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `sounds`, `close_to_tray`, `theme` (`system`, `light` or `dark`), `language` (`system`, `en` or `es`; the app and its notifications, not the CLI), `direct_only`, `ask_before_relay`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
+Settings: `device_name`, `download_dir`, `keep_awake`, `notifications`, `sounds`, `auto_check_updates` (off by default), `close_to_tray`, `theme` (`system`, `light` or `dark`), `language` (`system`, `en` or `es`; the app and its notifications, not the CLI), `direct_only`, `ask_before_relay`, `relay_url`, `discovery`, `upload_limit_kib`, `congestion_local` and `congestion_internet` (`cubic` or `bbr`), `verify_on_disk`, `max_parallel_downloads` and `key_storage`. Some apply after the service restarts.
 
 **Service and logs:**
 

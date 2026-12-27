@@ -2537,6 +2537,7 @@ dependencies = [
  "gigapair-core",
  "keepawake",
  "notify-rust",
+ "tauri-winrt-notification",
  "tokio",
  "tracing",
  "windows-sys 0.61.2",

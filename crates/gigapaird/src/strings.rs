@@ -4,11 +4,31 @@ use gigapair_core::api::RELAY_NOTICE;
 use gigapair_core::lang::{label, pick};
 use gigapair_core::types::{Direction, TransferInfo, format_bytes};
 
-pub fn incoming(t: &TransferInfo) -> String {
+/// `buttons`: the notification has Accept and Decline.
+pub fn incoming(t: &TransferInfo, buttons: bool) -> String {
     let (name, label, size) = (&t.peer_name, label(&t.label), format_bytes(t.total_bytes));
+    let what = pick(
+        format!("{name} wants to send you {label} ({size})."),
+        format!("{name} quiere enviarte {label} ({size})."),
+    );
+    if buttons {
+        return what;
+    }
+    let how = pick("Open Gigapair to accept.", "Abre Gigapair para aceptar.");
+    format!("{what} {how}")
+}
+
+pub fn update_available(version: &str) -> String {
     pick(
-        format!("{name} wants to send you {label} ({size}). Open Gigapair to accept."),
-        format!("{name} quiere enviarte {label} ({size}). Abre Gigapair para aceptar."),
+        format!("Gigapair {version} is available"),
+        format!("Gigapair {version} está disponible"),
+    )
+}
+
+pub fn update_available_text() -> &'static str {
+    pick(
+        "Open Gigapair to update, in Settings → About.",
+        "Abre Gigapair para actualizar, en Configuración → Acerca de.",
     )
 }
 

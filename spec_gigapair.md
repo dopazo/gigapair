@@ -61,7 +61,7 @@ Las prioridades usan MoSCoW: Must para v1, Should si alcanza, Could para despué
 | RF-10 | CLI con las mismas funciones que la UI: emparejar, listar contactos, enviar, aceptar, estado | Must |
 | RF-11 | Modo servicio (daemon) instalable como servicio del sistema, para equipos receptores sin interfaz | Must |
 | RF-12 | Pausar, reanudar y cancelar transferencias manualmente | Should |
-| RF-13 | Notificación del sistema al recibir una solicitud de envío y al completar o fallar | Should |
+| RF-13 | Notificación del sistema al recibir una solicitud de envío (con botones para aceptar o rechazar, donde el sistema los permita) y al completar (con "Mostrar en la carpeta") o fallar | Should |
 | RF-14 | Ícono en la bandeja del sistema (tray) para seguir funcionando con la ventana cerrada | Should |
 | RF-15 | Historial de transferencias enviadas y recibidas | Should |
 | RF-16 | Envío puntual por ticket a alguien no emparejado; el receptor siempre confirma | Could |
@@ -91,7 +91,7 @@ Compatibilidad, actualizaciones y privacidad:
 
 - **Versión de protocolo**: cada conexión entre equipos y entre cliente y servicio intercambia una versión; si no son compatibles, se muestra un aviso claro en vez de fallar a mitad de una transferencia.
 - **Actualizaciones**: la app avisa cuando hay un release nuevo en GitHub; sin actualización automática en v1. En Windows, instalada con el MSI, un botón descarga e instala la versión nueva cuando el usuario lo pide.
-- **Sin telemetría**: nada sale del equipo salvo la conexión con el contacto y, si hace falta, el relay. Los logs quedan locales, con opción de exportarlos para reportar errores.
+- **Sin telemetría**: nada sale del equipo salvo la conexión con el contacto y, si hace falta, el relay, y la consulta a GitHub por versiones nuevas (a pedido, o una vez al día si el usuario la activa; apagada por defecto). Los logs quedan locales, con opción de exportarlos para reportar errores.
 
 ## Arquitectura y stack
 

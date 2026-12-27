@@ -79,6 +79,9 @@ pub struct Config {
     pub notifications: bool,
     /// Sounds for the same events. Only the desktop app plays them.
     pub sounds: bool,
+    /// Ask GitHub once a day for a newer release. Off by default: without it
+    /// Gigapair contacts GitHub only when the user asks.
+    pub auto_check_updates: bool,
     /// Closing the app window keeps the app running in the system tray
     /// (RF-14). Only the desktop app reads it.
     pub close_to_tray: bool,
@@ -124,6 +127,7 @@ impl Default for Config {
             keep_awake: true,
             notifications: true,
             sounds: true,
+            auto_check_updates: false,
             close_to_tray: true,
             theme: Theme::System,
             language: Language::System,
@@ -180,6 +184,7 @@ pub const KEYS: &[&str] = &[
     "keep_awake",
     "notifications",
     "sounds",
+    "auto_check_updates",
     "close_to_tray",
     "theme",
     "language",
@@ -269,6 +274,7 @@ impl Config {
             "keep_awake" => Some(self.keep_awake.to_string()),
             "notifications" => Some(self.notifications.to_string()),
             "sounds" => Some(self.sounds.to_string()),
+            "auto_check_updates" => Some(self.auto_check_updates.to_string()),
             "close_to_tray" => Some(self.close_to_tray.to_string()),
             "theme" => Some(
                 match self.theme {
@@ -326,6 +332,7 @@ impl Config {
             "keep_awake" => self.keep_awake = boolean(value)?,
             "notifications" => self.notifications = boolean(value)?,
             "sounds" => self.sounds = boolean(value)?,
+            "auto_check_updates" => self.auto_check_updates = boolean(value)?,
             "close_to_tray" => self.close_to_tray = boolean(value)?,
             "theme" => {
                 self.theme = match value.to_ascii_lowercase().as_str() {
@@ -479,6 +486,7 @@ auto_accept = true
         assert!(c.set("language", "fr").is_err());
         c.set("direct_only", "on").unwrap();
         c.set("upload_limit_kib", "2048").unwrap();
+        assert!(!c.auto_check_updates, "contacting GitHub is opt-in");
         assert!(c.sounds, "on by default");
         c.set("sounds", "off").unwrap();
         assert!(!c.sounds);
