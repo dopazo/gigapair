@@ -142,7 +142,8 @@ Pick the polling interval from the ETA; a large transfer needs no checks every f
 | `device_name` | text | the host name | The name contacts see |
 | `download_dir` | absolute path | `Downloads/Gigapair` | Created if missing |
 | `keep_awake` | on/off | on | Keep the computer awake while transfers run |
-| `notifications` | on/off | on | Desktop notifications |
+| `notifications` | on/off | on | Desktop notifications. On Windows and some Linux desktops they have buttons: accept, decline, show in folder |
+| `auto_check_updates` | on/off | off | Ask GitHub once a day for a newer version and notify; never installs it. Turn it on only if the user asks |
 | `sounds` | on/off | on | Desktop app only (open or in the tray): finished or failed transfers and requests |
 | `close_to_tray` | on/off | on | Desktop app only |
 | `theme` | `system`, `light`, `dark` | `system` | Desktop app only |

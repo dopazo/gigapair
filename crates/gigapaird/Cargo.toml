@@ -15,10 +15,15 @@ clap = { version = "4.6", features = ["derive"] }
 tokio = { version = "1.54", features = ["full"] }
 tracing = "0.1"
 keepawake = "0.6"
+
+[target.'cfg(not(windows))'.dependencies]
 notify-rust = "4.19"
 
-# Whether the installer registered the notifications' name.
 [target.'cfg(windows)'.dependencies]
+# Used directly and not through notify-rust, which only hears of the first
+# event and so misses buttons clicked later, in the notification center.
+tauri-winrt-notification = "0.8"
+# Whether the installer registered the notifications' name.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
 
 [lints]

@@ -128,7 +128,7 @@ Auto-accept lets that contact write to this disk without asking: set it only bec
 
 ## Update and remove
 
-**Is there a newer version?** `gigapair check-update` (or Settings → **Check for updates** in the app) asks GitHub's release list and prints the newer release's page, if any. It only runs when asked; Gigapair never checks on its own.
+**Is there a newer version?** `gigapair check-update` (or Settings → **Check for updates** in the app) asks GitHub's release list and prints the newer release's page, if any. It only runs when asked, unless the user turned on the daily check (`gigapair config set auto_check_updates on`, off by default), which notifies and never installs.
 
 **Update:** on Windows with the MSI, `gigapair check-update --install` (or **Update now** in the app) downloads and installs it; the user accepts the UAC prompt. Otherwise, install the newer version the same way. Contacts, history and settings are kept. A service that was running keeps the old version in memory until it restarts; the first `gigapair` command (or app launch) after the update notices and restarts it, printing `Restarted the Gigapair service: it was still running vX ...`. Interrupted transfers resume.
 

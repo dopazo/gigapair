@@ -62,6 +62,8 @@ pub struct GigapairApp {
     page: Page,
     pair_code: Option<(String, i64)>,
     relay_banner: Option<String>,
+    /// The version whose "is available" banner was dismissed.
+    update_dismissed: Option<String>,
     /// The "What is a relay?" panel in the settings is open.
     relay_info_open: bool,
     /// The same, in the question about sending through a relay.
@@ -124,7 +126,8 @@ const DETAILS_FILES_SHOWN: usize = 20;
 
 type Done = Box<dyn FnOnce(&mut GigapairApp, Response, &mut Window, &mut Context<GigapairApp>)>;
 
-/// Where "Check for updates" stands. Only checked when clicked.
+/// Where "Check for updates" stands. Only checked when clicked; the daily
+/// check (`auto_check_updates`) is the service's and shows a banner.
 enum UpdateCheck {
     NotYet,
     Checking,
@@ -239,6 +242,7 @@ impl GigapairApp {
             page: Page::AddContact,
             pair_code: None,
             relay_banner: None,
+            update_dismissed: None,
             relay_info_open: false,
             relay_help_open: false,
             remove_armed: false,
@@ -596,6 +600,8 @@ impl GigapairApp {
                 self.relay_banner = Some(relay);
             }
             Event::KeepAwake { .. } => self.load_status(window, cx),
+            // The status says which one: see the banner in `render`.
+            Event::UpdateAvailable(_) => self.load_status(window, cx),
             Event::Notice { message } => {
                 window.push_notification(
                     Notification::info(lang::message(&message).into_owned()),
@@ -3324,6 +3330,14 @@ impl GigapairApp {
                             .child(text(s::updates_note())),
                     ),
             )
+            .child(setting_group(
+                [setting(
+                    s::settings_auto_check(),
+                    s::settings_auto_check_text(),
+                    self.config_switch("auto_check_updates", cx),
+                )],
+                p,
+            ))
             .child(setting_group(items, p))
             .child(shortcuts)
             .child(setting_group(
@@ -3521,6 +3535,49 @@ impl Render for GigapairApp {
                         )),
                     ),
             );
+        }
+        let update = self
+            .status
+            .as_ref()
+            .and_then(|st| st.update.as_ref())
+            .map(|r| r.version.clone())
+            .filter(|v| self.update_dismissed.as_ref() != Some(v))
+            .filter(|_| self.page != Page::Settings);
+        if let Some(version) = update {
+            main =
+                main.child(
+                    h_flex()
+                        .gap(px(8.))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .bg(p.surface)
+                        .border_1()
+                        .border_color(p.line)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(text(s::update_found(&version, false))),
+                        )
+                        .child(Button::new("see-update").label(s::see_update()).on_click(
+                            cx.listener(|app, _, window, cx| {
+                                app.page = Page::Settings;
+                                app.settings_tab = SettingsTab::About;
+                                app.check_updates(window, cx);
+                            }),
+                        ))
+                        .child(
+                            Button::new("dismiss-update")
+                                .label(s::dismiss())
+                                .ghost()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.update_dismissed = Some(version.clone());
+                                    cx.notify();
+                                })),
+                        ),
+                );
         }
         if let Page::Contact(id) = self.page.clone() {
             main = main.on_drop(cx.listener(move |app, paths: &ExternalPaths, window, cx| {

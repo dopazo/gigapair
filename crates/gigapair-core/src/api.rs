@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Contact, PendingPair, TransferDetails, TransferInfo};
-use crate::update::{UpdateInfo, UpdateReady};
+use crate::update::{Release, UpdateInfo, UpdateReady};
 
 /// Bumped on incompatible changes to [`Request`], [`Response`] or [`Event`].
 pub const IPC_VERSION: u32 = 1;
@@ -113,8 +113,7 @@ pub enum Request {
     },
     /// Records that the relay explanation was shown.
     AckRelayNotice,
-    /// Asks GitHub whether a newer release exists (only when the user
-    /// asks; see [`crate::update`]). Answered with [`Response::Update`].
+    /// Asks GitHub whether a newer release exists (see [`crate::update`]). Answered with [`Response::Update`].
     CheckUpdate,
     /// Downloads the newer release's installer, where this copy can install
     /// it ([`crate::update::Release::installable`]). Answered with
@@ -191,6 +190,9 @@ pub struct StatusInfo {
     /// A setting changed that only applies once the service restarts.
     #[serde(default)]
     pub restart_needed: bool,
+    /// A newer release, found by the daily check (`auto_check_updates`).
+    #[serde(default)]
+    pub update: Option<Release>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,6 +216,8 @@ pub enum Event {
     Notice {
         message: String,
     },
+    /// The daily check (`auto_check_updates`) found a newer release.
+    UpdateAvailable(Release),
     /// This device's data is being deleted and the service is stopping:
     /// clients must not start it again.
     Reset,
