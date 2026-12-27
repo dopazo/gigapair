@@ -157,6 +157,15 @@ pub fn show_window(cx: &mut App) {
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         Theme::sync_system_appearance(Some(window), cx);
+        // Close through GPUI. Left to Windows, the window is destroyed before
+        // GPUI can clean up: that logs invalid window errors and never
+        // unregisters its drag and drop, which keeps the closed window in
+        // memory (about 55 MB each time) while the app stays in the tray.
+        #[cfg(windows)]
+        window.on_window_should_close(cx, |window, _| {
+            window.remove_window();
+            false
+        });
         cx.new(|cx| GigapairApp::new(backend, window, cx))
     });
     match opened {
